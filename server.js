@@ -429,6 +429,9 @@ function loadPersistedDownloads() {
             const st = String(dl.status || '');
             if (st === 'completed' || st === 'failed' || st.startsWith('error:') || st === 'scheduled') {
                 downloads[id] = { ...dl, process: null, _timer: null };
+            } else if (dl.url) {
+                // Yarım kalan indirme kaybolmasın; kullanıcı kaldığı yerden sürdürebilir.
+                downloads[id] = { ...dl, status: 'paused', process: null, _timer: null };
             }
         }
     } catch(e) {}
@@ -519,6 +522,12 @@ function cleanupPartialFiles() {
     } catch {}
 }
 
+// Dosyası diskte duran kayıt silinirse disk taraması onu kapaksız ve bağlantısız
+// olarak yeniden ekler; bu kayıtlar temizlikte korunur.
+function hasFileOnDisk(dl) {
+    return dl?.status === 'completed' && !!dl.filePath && fs.existsSync(dl.filePath);
+}
+
 function cleanupOldHistory() {
     try {
         const days = Number.parseInt(appConfig.historyRetentionDays, 10);
@@ -529,6 +538,7 @@ function cleanupOldHistory() {
             const dl = downloads[id];
             const st = String(dl?.status || '');
             if (!['completed', 'failed'].includes(st) && !st.startsWith('error:')) continue;
+            if (hasFileOnDisk(dl)) continue;
             const ts = dl.completedAt ? Date.parse(dl.completedAt) : 0;
             if (ts && ts < cutoff) {
                 delete downloads[id];
@@ -611,7 +621,7 @@ function syncDownloadsFromDisk(force = false) {
 
     for (const id of Object.keys(downloads)) {
         const dl = downloads[id];
-        if (dl?.source !== 'disk-scan') continue;
+        if (dl?.source !== 'disk-scan' && !dl?.hidden) continue;
         if (!dl.filePath || !fs.existsSync(dl.filePath) || !isFinalMediaFile(dl.filePath) || !isPathInside(DOWNLOADS_DIR, dl.filePath)) {
             delete downloads[id];
             delete progressEmitState[id];
@@ -743,14 +753,14 @@ function getVideoFormatOption(quality, ffmpegAvailable) {
             : 'b[ext=mp4]/b/w';
     }
 
-    // FFmpeg varken önce MP4/H.264 uyumlu tek veya birleşebilir formatlar denenir.
-    // X/Twitter bazı MP4 videolarında codec bilgisini "unknown" döndürdüğü için
-    // fallback tarafında vcodec filtresi kasıtlı olarak kullanılmıyor.
-    // Son fallback: bv*+ba (filtresiz), b (best combined), w (worst) — her durumda
-    // bir format bulunabilmesi garantilenir.
+    // FFmpeg varken önce H.264 (avc1) + AAC birleşimi tercih edilir: hem her
+    // oynatıcıda açılır hem de YouTube'un tek bağlantıda kısıtladığı HLS (m3u8)
+    // akışları yerine doğrudan https akışına düşer. Alternatifler sırayla
+    // denenir; son fallback her durumda bir format bulur.
+    const https = '[protocol^=https]';
     return height
-        ? `bv*${cap}[ext=mp4]+ba[ext=m4a]/bv*${cap}+ba/b${cap}[ext=mp4]/b${cap}/bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b[ext=mp4]/b/w`
-        : 'bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b[ext=mp4]/b/w';
+        ? `bv*${https}${cap}[ext=mp4][vcodec^=avc1]+ba${https}[ext=m4a]/bv*${https}${cap}+ba${https}/bv*${cap}[ext=mp4][vcodec^=avc1]+ba[ext=m4a]/bv*${cap}[ext=mp4]+ba[ext=m4a]/bv*${cap}+ba/b${cap}[ext=mp4]/b${cap}/bv*+ba/b/w`
+        : `bv*${https}[ext=mp4][vcodec^=avc1]+ba${https}[ext=m4a]/bv*${https}+ba${https}/bv*[ext=mp4][vcodec^=avc1]+ba[ext=m4a]/bv*[ext=mp4]+ba[ext=m4a]/bv*+ba/b/w`;
 }
 
 function getBundledYtDlpPath() {
@@ -1001,22 +1011,25 @@ async function updateYtDlp() {
 
 function checkToolAvailable(cmd, args = ['-version']) {
     return new Promise((resolve) => {
-        const p = spawn(cmd, args);
         let settled = false;
         const done = (ok) => {
             if (settled) return;
             settled = true;
             resolve(ok);
         };
+        let p;
+        try { p = spawn(cmd, args); } catch { return done(false); }
         p.once('error', () => done(false));
         p.once('close', (code) => done(code === 0));
     });
 }
 
-function runPowerShell(args) {
+// -Command $args'ı doldurmaz; yollar ortam değişkeniyle geçer (kaçış derdi de yok).
+function runPowerShell(command, env = {}) {
     return new Promise((resolve, reject) => {
-        const p = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', ...args], {
-            windowsHide: true
+        const p = spawn('powershell.exe', ['-NoProfile', '-ExecutionPolicy', 'Bypass', '-Command', command], {
+            windowsHide: true,
+            env: { ...process.env, ...env }
         });
         let stderr = '';
         p.stderr.on('data', data => {
@@ -1048,7 +1061,7 @@ async function installPortableFfmpeg() {
         fs.mkdirSync(tmpDir, { recursive: true });
         console.log('Downloading portable FFmpeg...');
         await downloadFile(url, zipPath, 10 * 60 * 1000);
-        await runPowerShell(['-Command', 'Expand-Archive -LiteralPath $args[0] -DestinationPath $args[1] -Force', zipPath, extractDir]);
+        await runPowerShell('Expand-Archive -LiteralPath $env:UG_ZIP -DestinationPath $env:UG_DEST -Force', { UG_ZIP: zipPath, UG_DEST: extractDir });
 
         const stack = [extractDir];
         let found = null;
@@ -1116,6 +1129,11 @@ function emitDownloadProgress(dl, force = false) {
         payload.isPlaylist = dl.isPlaylist;
         payload.filePath = dl.filePath || null;
         payload.errorDetail = dl.errorDetail || null;
+        payload.url = dl.url;
+        payload.scheduledAt = dl.scheduledAt || null;
+        payload.fileSize = dl.fileSize || null;
+        payload.completedAt = dl.completedAt || null;
+        payload.media = dl.media || null;
     }
 
     progressEmitState[dl.id] = { ts: now, lastData: payload };
@@ -1138,17 +1156,97 @@ function toSafeDownload(dl) {
 function getSafeDownloads() {
     const safeDownloads = {};
     for (const id in downloads) {
+        if (downloads[id].hidden) continue;
         safeDownloads[id] = toSafeDownload(downloads[id]);
     }
     return safeDownloads;
 }
 
+// ─── Kapak, süre ve boyut (dosyanın kendisinden) ──────────────────
+function getThumbPath(id) {
+    return path.join(getAppDataDir(), 'thumbs', `${id}.jpg`);
+}
+
+function readMedia(dl, seek) {
+    return new Promise((resolve) => {
+        const out = getThumbPath(dl.id);
+        const args = ['-hide_banner', '-nostdin', '-y', '-ss', seek, '-i', dl.filePath,
+            '-frames:v', '1', '-vf', 'thumbnail=30,scale=640:-2', '-q:v', '4', out];
+        execFile(resolveFfmpegCmd(), args, { timeout: 20000, windowsHide: true }, (err, stdout, stderr) => {
+            const time = /Duration: (\d+):(\d+):(\d+)/.exec(stderr);
+            const size = /Video: .*?(\d{2,5})x(\d{2,5})/.exec(stderr);
+            resolve({
+                sec: time ? time[1] * 3600 + time[2] * 60 + Number(time[3]) : 0,
+                w: size ? Number(size[1]) : 0,
+                h: size ? Number(size[2]) : 0,
+                thumb: fs.existsSync(out)
+            });
+        });
+    });
+}
+
+let _probing = false;
+async function probeMissingMedia() {
+    if (_probing) return;
+    _probing = true;
+    try {
+        if (!(await hasFfmpeg())) return;
+        fs.mkdirSync(path.dirname(getThumbPath('x')), { recursive: true });
+        for (const dl of Object.values(downloads)) {
+            const ready = dl.media && (!dl.media.thumb || fs.existsSync(getThumbPath(dl.id)));
+            if (ready || dl.hidden || !hasFileOnDisk(dl)) continue;
+            let media = await readMedia(dl, '1');
+            // Bir saniyeden kısa kliplerde 1. saniyede kare yoktur.
+            if (!media.thumb && media.w) media = await readMedia(dl, '0');
+            dl.media = media;
+            if (downloads[dl.id]) emitDownloadProgress(dl, true);
+        }
+    } catch (e) {
+        console.warn('Kapak üretilemedi:', e.message);
+    } finally {
+        _probing = false;
+    }
+}
+
+function getPlayableFile(id) {
+    const dl = downloads[id];
+    return hasFileOnDisk(dl) && isPathInside(DOWNLOADS_DIR, dl.filePath) && isFinalMediaFile(dl.filePath) ? dl.filePath : null;
+}
+
+app.get('/api/thumb/:id', (req, res) => {
+    if (!downloads[req.params.id]) return res.sendStatus(404);
+    res.sendFile(getThumbPath(req.params.id), { maxAge: '7d', dotfiles: 'allow' }, (err) => {
+        if (err && !res.headersSent) res.sendStatus(404);
+    });
+});
+
+app.get('/api/media/:id', (req, res) => {
+    const file = getPlayableFile(req.params.id);
+    if (!file) return res.sendStatus(404);
+    res.sendFile(file, { dotfiles: 'allow' }, (err) => {
+        if (err && !res.headersSent) res.sendStatus(404);
+    });
+});
+
+app.post('/api/copy-file', async (req, res) => {
+    const file = getPlayableFile(String(req.body.id || ''));
+    if (!file) return res.status(404).json({ error: 'Dosya bulunamadı' });
+    if (process.platform !== 'win32') return res.status(400).json({ error: 'Dosya kopyalama yalnızca Windows\'ta çalışır' });
+    try {
+        await runPowerShell('Set-Clipboard -LiteralPath $env:UG_FILE', { UG_FILE: file });
+        res.json({ success: true });
+    } catch (e) {
+        res.status(500).json({ error: e.message });
+    }
+});
+
 io.on('connection', (socket) => {
     socket.emit('initial-state', getSafeDownloads());
+    probeMissingMedia();
 });
 
 app.get('/api/downloads', (req, res) => {
-    syncDownloadsFromDisk();
+    if (syncDownloadsFromDisk()) probeMissingMedia();
     res.json(getSafeDownloads());
 });
 
@@ -1166,10 +1264,11 @@ app.post('/api/info', async (req, res) => {
         }
     }
 
-    const infoPromise = new Promise(async (resolve, reject) => {
-        const ytDlpCmd = await ensureYtDlpAvailable();
+    const ytDlpCmd = await ensureYtDlpAvailable();
+    const infoPromise = new Promise((resolve, reject) => {
         const args = appendBrowserCookieArgs(['--js-runtimes', 'node', '-j', '--no-playlist', url]);
         const proc = spawn(ytDlpCmd, args);
+        proc.on('error', reject);
         let output = '';
         let stderr = '';
 
@@ -1220,6 +1319,9 @@ app.post('/api/validate-media', async (req, res) => {
         const proc = spawn(ytDlpCmd, args);
         let output = '';
         let stderr = '';
+        proc.on('error', (err) => {
+            if (!res.headersSent) res.status(500).json({ downloadable: false, mediaType: 'unknown', error: err.message });
+        });
 
         proc.stdout.on('data', data => {
             if (output.length < 2 * 1024 * 1024) output += data.toString();
@@ -1236,6 +1338,7 @@ app.post('/api/validate-media', async (req, res) => {
 
         proc.on('close', code => {
             clearTimeout(timeout);
+            if (res.headersSent) return;
             const info = parseYtDlpJson(output);
             if (info) {
                 const media = classifyMediaInfo(info);
@@ -1352,6 +1455,8 @@ async function startDownloadTask(id) {
 
     let args = [
         '--newline',
+        // Windows'ta varsayılan çıktı ANSI'dir; Türkçe dosya yolları bozulur.
+        '--encoding', 'utf-8',
         dl.isPlaylist ? '--yes-playlist' : '--no-playlist',
         '--continue',
         '--no-abort-on-error',
@@ -1363,7 +1468,8 @@ async function startDownloadTask(id) {
         '--print', 'after_move:filepath',
         '--match-filters', "ext!='jpg' & ext!='jpeg' & ext!='png' & ext!='webp' & ext!='avif'",
         '--retries', String(retryLimit),
-        '-N', String(turboThreads),
+        // --limit-rate bağlantı başınadır; sınır varken tek bağlantı kullanılır.
+        '-N', String(rateLimitKbps > 0 ? 1 : turboThreads),
         '--paths', `home:${DOWNLOADS_DIR}`,
         '--paths', `temp:${tempDownloadsDir}`,
         '--no-keep-video',
@@ -1374,12 +1480,24 @@ async function startDownloadTask(id) {
         const ffmpegLocation = getFfmpegLocationArg();
         if (ffmpegLocation) args.push('--ffmpeg-location', ffmpegLocation);
         // Force AAC audio codec in output — prevents Opus/WebM audio ending up in mp4
-        args.push('--postprocessor-args', 'ffmpeg:-movflags +faststart -c:a aac -b:a 192k');
+        // MP3 çıkarmada uygulanmaz: AAC kodeği .mp3 dosyasına yazılamaz.
+        if (dl.quality !== 'audio') {
+            args.push('--postprocessor-args', 'ffmpeg:-movflags +faststart -c:a aac -b:a 192k');
+        }
         args.push('--embed-metadata');
     }
 
     if (rateLimitKbps > 0) {
         args.push('--limit-rate', `${rateLimitKbps}K`);
+    }
+
+    // YouTube tek TCP bağlantısını kısıtlıyor. Parçalı (range) okuma ile aynı
+    // akıştan belirgin biçimde daha yüksek hız alınabiliyor. Hız 100 KB/s
+    // altında kalırsa yt-dlp akışı yeniden çözer.
+    if (isYouTubeUrl(dl.url)) {
+        args.push('--http-chunk-size', '10M');
+        // Kullanıcı sınırı bu eşiğin altındaysa akış sonsuza dek yeniden çözülür.
+        if (!rateLimitKbps) args.push('--throttled-rate', '100K');
     }
 
     appendBrowserCookieArgs(args);
@@ -1426,12 +1544,24 @@ async function startDownloadTask(id) {
 
     const ytDlpCmd = await ensureYtDlpAvailable();
     console.log(`Starting yt-dlp with args: ${ytDlpCmd} ${args.join(' ')}`);
-    dl.process = spawn(ytDlpCmd, args);
+    try {
+        dl.process = spawn(ytDlpCmd, args);
+    } catch (err) {
+        // Bozuk/engellenmiş exe'de spawn eşzamanlı fırlatır.
+        dl._spawning = false;
+        dl.errorDetail = err.message;
+        dl.status = `error:${err.message.substring(0, 80)}`;
+        emitDownloadProgress(dl, true);
+        return;
+    }
     dl._spawning = false;
     dl.status = 'downloading';
 
+    dl.process.stdout.setEncoding('utf8');
+    let stdoutRest = '';
     dl.process.stdout.on('data', (data) => {
-        const lines = data.toString().split('\n');
+        const lines = (stdoutRest + data).split('\n');
+        stdoutRest = lines.pop();
         for (let line of lines) {
             line = line.trim();
             if (!line) continue;
@@ -1516,12 +1646,16 @@ async function startDownloadTask(id) {
             } else {
                 dl.status = 'completed';
                 dl.progress = 100;
+                dl.completedAt = new Date().toISOString();
+                dl.fileSize = fs.statSync(dl.filePath).size;
+                probeMissingMedia();
             }
             if (dl.status === 'completed' && dl.autoOpen) {
                 openFolder(DOWNLOADS_DIR);
             }
-        } else if (dl.status === 'paused') {
-            // Stay paused
+        } else if (dl.status === 'paused' || dl.status === 'queued') {
+            // Duraklatılan süreç geç kapanabilir; bu arada "Devam et" denmişse
+            // kayıt sıradadır ve aşağıda yeniden başlatılır.
         } else {
             if (!String(dl.status || '').startsWith('error:')) dl.status = 'failed';
             if (!dl.errorDetail && stderrBuf) dl.errorDetail = stderrBuf.trim().substring(0, 300);
@@ -1552,6 +1686,7 @@ async function startDownloadTask(id) {
             }, 5000);
         }
         delete progressEmitState[dl.id];
+        if (dl.status === 'queued') startDownloadTask(id);
 
         // Kick queued downloads
         for (const qid in downloads) {
@@ -1567,6 +1702,7 @@ async function startDownloadTask(id) {
             const toDelete = downloadIds.slice(0, downloadIds.length - 50);
             toDelete.forEach(tid => {
                 const st = String(downloads[tid]?.status || '');
+                if (hasFileOnDisk(downloads[tid])) return;
                 if (st === 'completed' || st === 'failed' || st.startsWith('error:')) {
                     delete downloads[tid];
                     delete progressEmitState[tid];
@@ -1657,7 +1793,9 @@ app.post('/api/action', (req, res) => {
             try { dl.process.kill('SIGINT'); } catch(e) {}
         }
         emitDownloadProgress(dl, true);
-    } else if (action === 'resume' && (dl.status === 'paused' || dl.status === 'failed')) {
+    } else if (action === 'resume' && (dl.status === 'paused' || dl.status === 'failed' || String(dl.status).startsWith('error:'))) {
+        dl.errorDetail = null;
+        dl.status = 'queued';
         startDownloadTask(id);
         emitDownloadProgress(dl, true);
     } else if (action === 'cancel') {
@@ -1667,8 +1805,9 @@ app.post('/api/action', (req, res) => {
             try { dl.process.kill(process.platform === 'win32' ? undefined : 'SIGTERM'); } catch(e) {}
             dl.process = null;
         }
-        // Remove from downloads map and notify clients
-        delete downloads[id];
+        // Dosyası duran kayıt silinirse disk taraması onu geri getirir; gizlenir.
+        if (hasFileOnDisk(dl)) dl.hidden = true;
+        else delete downloads[id];
         delete progressEmitState[id];
         io.emit('download-cancelled', { id });
         persistDownloadsState();
@@ -1724,9 +1863,10 @@ app.post('/api/clear-completed', (req, res) => {
     Object.keys(downloads).forEach(id => {
         const status = String(downloads[id].status || '');
         if (status === 'completed' || status === 'failed' || status.startsWith('error:')) {
-            // Cleanup progress state
             delete progressEmitState[id];
-            delete downloads[id];
+            // Dosya diskte kalır; kayıt silinirse disk taraması onu geri getirir.
+            if (hasFileOnDisk(downloads[id])) downloads[id].hidden = true;
+            else delete downloads[id];
             changed = true;
         }
     });

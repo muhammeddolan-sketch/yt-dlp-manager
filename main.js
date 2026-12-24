@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, screen, Tray, Menu, dialog, globalShortcut, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, Tray, Menu, dialog, globalShortcut, shell, clipboard, nativeTheme } = require('electron');
 let autoUpdater = null;
 try { autoUpdater = require('electron-updater').autoUpdater; } catch (e) { autoUpdater = null; }
 
@@ -24,7 +24,6 @@ function getGlobalHotkey() {
     return (cfg && cfg.globalHotkey) ? String(cfg.globalHotkey) : 'CommandOrControl+Shift+U';
 }
 const path = require('path');
-const fs = require('fs');
 const { fork } = require('child_process');
 const http = require('http');
 
@@ -57,7 +56,6 @@ if (!gotTheLock) {
 }
 
 let mainWindow;
-let miniWindow;
 let tray;
 let serverProcess;
 let isQuitting = false;
@@ -235,15 +233,17 @@ function createMainWindow() {
     }
 
     mainWindow = new BrowserWindow({
-        width: 1180,
+        width: 1100,
         height: 720,
-        minWidth: 860,
-        minHeight: 560,
+        minWidth: 420,
+        minHeight: 520,
         title: "UniGet",
         icon: path.join(__dirname, 'public', 'icon.png'),
         show: false,
         autoHideMenuBar: true,
-        backgroundColor: '#120f1d',
+        titleBarStyle: 'hidden',
+        titleBarOverlay: { color: '#00000000', symbolColor: '#5b6375', height: 36 },
+        backgroundColor: nativeTheme.shouldUseDarkColors ? '#14161c' : '#ffffff',
         webPreferences: {
             preload: path.join(__dirname, 'preload.js'),
             nodeIntegration: false,
@@ -273,10 +273,6 @@ function createMainWindow() {
             try { if (!mainWindow.isDestroyed()) mainWindow.hide(); } catch(e) {}
         }
         return false;
-    });
-
-    mainWindow.on('show', () => {
-        try { if (miniWindow && !miniWindow.isDestroyed()) miniWindow.hide(); } catch (e) {}
     });
 
     mainWindow.on('closed', () => {
@@ -341,59 +337,6 @@ function createTray() {
     });
 }
 
-function createMiniWindow() {
-    if (miniWindow && !miniWindow.isDestroyed()) {
-        return;
-    }
-
-    const { width, height } = screen.getPrimaryDisplay().workAreaSize;
-    let savedBounds = null;
-    try {
-        const bp = path.join(app.getPath('userData'), 'mini-window-bounds.json');
-        if (fs.existsSync(bp)) savedBounds = JSON.parse(fs.readFileSync(bp, 'utf8'));
-    } catch (e) {}
-
-    miniWindow = new BrowserWindow({
-        width: 130,
-        height: 45,
-        x: (savedBounds && Number.isFinite(savedBounds.x)) ? savedBounds.x : width - 140,
-        y: (savedBounds && Number.isFinite(savedBounds.y)) ? savedBounds.y : height - 60,
-        icon: path.join(__dirname, 'public', 'icon.png'),
-        frame: false,
-        transparent: true,
-        alwaysOnTop: true,
-        resizable: false,
-        skipTaskbar: true,
-        webPreferences: {
-            preload: path.join(__dirname, 'preload.js'),
-            nodeIntegration: false,
-            contextIsolation: true,
-            backgroundThrottling: true,
-            spellcheck: false,
-            enableWebSQL: false,
-            webgl: false
-        }
-    });
-
-    miniWindow.on('moved', () => {
-        try {
-            if (!miniWindow || miniWindow.isDestroyed()) return;
-            const b = miniWindow.getBounds();
-            fs.writeFileSync(path.join(app.getPath('userData'), 'mini-window-bounds.json'), JSON.stringify(b));
-        } catch (e) {}
-    });
-    miniWindow.loadFile(path.join(__dirname, 'public', 'mini.html'));
-    miniWindow.hide();
-
-    miniWindow.on('closed', () => {
-        miniWindow = null;
-    });
-}
-
-ipcMain.on('open-main', () => {
-    createMainWindow();
-});
-
 ipcMain.on('focus-window', () => {
     try {
         if (mainWindow && !mainWindow.isDestroyed()) {
@@ -405,6 +348,24 @@ ipcMain.on('focus-window', () => {
         }
     } catch(e) {}
 });
+
+// Sandbox'lı preload'da shell ve clipboard yoktur; ikisi de ana süreçte çalışır.
+ipcMain.on('open-external', (event, url) => {
+    try {
+        const parsed = new URL(String(url));
+        if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+            shell.openExternal(parsed.toString()).catch(() => {});
+        }
+    } catch (e) {}
+});
+
+ipcMain.on('set-titlebar', (event, symbolColor) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.setTitleBarOverlay({ color: '#00000000', symbolColor: String(symbolColor), height: 36 });
+    }
+});
+
+ipcMain.handle('read-clipboard', () => clipboard.readText());
 
 ipcMain.on('toggle-always-on-top', (event, isAlwaysOnTop) => {
     if (mainWindow && !mainWindow.isDestroyed()) {
@@ -510,12 +471,8 @@ app.on('ready', () => {
         const timer = setInterval(() => { checkForUpdates(); }, UPDATE_CHECK_INTERVAL_MS);
         if (timer.unref) timer.unref();
     }
-    if (!isHiddenStartup) {
-        createMainWindow();
-    } else {
-        createMiniWindow();
-        if (miniWindow && !miniWindow.isDestroyed()) miniWindow.show();
-    }
+    // --hidden (oturum açılışı): pencere yok, uygulama yalnızca tepside bekler.
+    if (!isHiddenStartup) createMainWindow();
 });
 
 app.on('before-quit', () => {

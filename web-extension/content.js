@@ -4,31 +4,47 @@
     const messages = {
         tr: {
             download: 'İndir',
-            processing: 'Hazırlanıyor...',
-            playlist: 'Çalma Listesi',
-            quick_mode: 'Hızlı mod',
-            close: 'Kapat',
-            completed: 'Tamamlandı!',
-            error: 'Hata!',
-            start_time: 'Başlangıç',
-            end_time: 'Bitiş (opsiyonel)',
-            subs: 'Altyazı',
-            offline: 'UniGet uygulaması kapalı',
-            open_link: 'Aç'
+            checking: 'Kontrol ediliyor',
+            starting: 'Başlıyor',
+            downloading: 'İniyor',
+            done: 'İndi',
+            copy_file: 'Dosyayı kopyala',
+            copied: 'Kopyalandı, yapıştırabilirsin',
+            retry: 'Yeniden dene',
+            error: 'İndirilemedi',
+            not_media: 'Bu bağlantıda video ya da ses bulunamadı.',
+            offline: 'UniGet kapalı. Uygulamayı aç, sonra yeniden dene.',
+            options: 'Seçenekler',
+            quality: 'Kalite',
+            best: 'En iyi',
+            audio: 'Yalnızca ses (MP3)',
+            start_time: 'Şuradan kes',
+            end_time: 'Şuraya kadar',
+            playlist: 'Çalma listesinin tamamını indir',
+            subs: 'Altyazıları videoya göm',
+            quick_mode: 'Bir dahaki sefere sormadan indir'
         },
         en: {
             download: 'Download',
-            processing: 'Processing...',
-            playlist: 'Playlist',
-            quick_mode: 'Quick mode',
-            close: 'Close',
-            completed: 'Completed!',
-            error: 'Error!',
-            start_time: 'Start Time',
-            end_time: 'End (optional)',
-            subs: 'Subtitles',
-            offline: 'UniGet app is closed',
-            open_link: 'Open'
+            checking: 'Checking',
+            starting: 'Starting',
+            downloading: 'Downloading',
+            done: 'Downloaded',
+            copy_file: 'Copy file',
+            copied: 'Copied, ready to paste',
+            retry: 'Try again',
+            error: 'Download failed',
+            not_media: 'No video or audio found at this link.',
+            offline: 'UniGet is closed. Open the app, then try again.',
+            options: 'Options',
+            quality: 'Quality',
+            best: 'Best',
+            audio: 'Audio only (MP3)',
+            start_time: 'Cut from',
+            end_time: 'Cut to',
+            playlist: 'Download the whole playlist',
+            subs: 'Embed subtitles',
+            quick_mode: 'Next time, download without asking'
         }
     };
 
@@ -41,19 +57,19 @@
 
     let currentVideoInfo = null;
     let pollTimer = null;
-    let healthTimer = null;
     let positionRaf = null;
     let positionFallbackTimer = null;
     let cachedVideo = null;
     let cachedVideoAt = 0;
     let lastUrl = '';
     let targetUrl = window.location.href;
-    let isAppOnline = false;
     let lastActivity = Date.now();
     let mouseX = 0;
     let mouseY = 0;
     let isMouseOverBtn = false;
-    let isQueueing = false;
+    let state = 'idle';
+    let downloadId = null;
+    let resetTimer = null;
 
     function bgFetch(url, options = {}) {
         return new Promise((resolve, reject) => {
@@ -139,19 +155,15 @@
 
     function applyInfo(info) {
         currentVideoInfo = info;
-        videoTitle.innerText = info.title || 'Video / Media';
-        videoSub.innerText = info.author || '';
-        thumbnail.classList.add('skeleton');
-        thumbnail.src = info.thumbnail || '';
+        videoTitle.textContent = info.title || 'Video';
+        if (state === 'idle') videoSub.textContent = info.author || '';
+        // Boş src kırık görsel simgesi çizer; kapak yoksa düz kutu kalır.
+        if (info.thumbnail) thumbnail.src = info.thumbnail;
+        else thumbnail.removeAttribute('src');
     }
 
     function hidePopup() {
-        if (popup.style.display === 'none') return;
-        popup.classList.add('closing');
-        setTimeout(() => {
-            popup.classList.remove('closing', 'visible');
-            setVisible(popup, false);
-        }, 160);
+        setVisible(popup, false);
     }
 
     function getBestVideo() {
@@ -185,119 +197,105 @@
         return best;
     }
 
-    const btn = document.createElement('div');
-    btn.className = 'uniget-mini-btn';
-    btn.dataset.display = 'flex';
+    function h(tag, className, props = {}, children = []) {
+        const el = Object.assign(document.createElement(tag), props);
+        if (className) el.className = className;
+        el.append(...children);
+        return el;
+    }
 
-    const imgElement = document.createElement('img');
-    imgElement.src = myBrowser.runtime.getURL('icon.png');
-    imgElement.style.cssText = 'width:16px;height:16px;pointer-events:none;display:block;';
-
-    const statusDot = document.createElement('span');
-    statusDot.className = 'uniget-status-dot';
-    btn.append(imgElement, statusDot);
-    document.body.appendChild(btn);
-
-    const popup = document.createElement('div');
-    popup.className = 'uniget-popup';
-    popup.style.display = 'none';
-
-
-    const infoSection = document.createElement('div');
-    infoSection.className = 'uniget-info-wrap';
-    const thumbnail = document.createElement('img');
-    thumbnail.className = 'uniget-thumb';
-    // Skeleton shimmer while the real thumbnail loads
-    const THUMB_FALLBACK = 'data:image/gif;base64,R0lGODlhAQABAAAAACH5BAEKAAEALAAAAAABAAEAAAICTAEAOw==';
-    thumbnail.addEventListener('load', () => thumbnail.classList.remove('skeleton'));
-    thumbnail.addEventListener('error', () => {
-        // Replace the broken-image glyph with a quiet placeholder
-        if (thumbnail.src !== THUMB_FALLBACK) thumbnail.src = THUMB_FALLBACK;
-    });
-    const infoText = document.createElement('div');
-    infoText.style.flex = '1';
-    const videoTitle = document.createElement('div');
-    videoTitle.className = 'uniget-video-title';
-    const videoSub = document.createElement('div');
-    videoSub.className = 'uniget-video-sub';
-    infoText.append(videoTitle, videoSub);
-    infoSection.append(thumbnail, infoText);
-
-    const qualitySelect = document.createElement('select');
-    [
-        { v: 'best', t: 'Best / Original' },
-        { v: '2160', t: '4K (2160p)' },
-        { v: '1440', t: '2K (1440p)' },
-        { v: '1080', t: 'HD (1080p)' },
-        { v: '720', t: 'SD (720p)' },
-        { v: 'audio', t: 'Audio Only (MP3)' }
-    ].forEach(q => {
-        const opt = document.createElement('option');
-        opt.value = q.v;
-        opt.innerText = q.t;
-        qualitySelect.appendChild(opt);
-    });
-
-    const optionsRow = document.createElement('div');
-    optionsRow.className = 'uniget-opts';
-    const plLbl = document.createElement('label');
-    plLbl.className = 'uniget-opt-lbl';
-    const plChk = document.createElement('input');
-    plChk.type = 'checkbox';
-    plChk.id = 'uniget-pl';
-    plLbl.append(plChk, document.createTextNode(t('playlist')));
-    const quickLbl = document.createElement('label');
-    quickLbl.className = 'uniget-opt-lbl';
-    const quickChk = document.createElement('input');
-    quickChk.type = 'checkbox';
-    quickChk.id = 'uniget-quick';
-    quickChk.checked = localStorage.getItem('uniget_ext_quick') === 'true';
-    quickLbl.append(quickChk, document.createTextNode(t('quick_mode')));
-
-    const subsLbl = document.createElement('label');
-    subsLbl.className = 'uniget-opt-lbl';
-    const subsChk = document.createElement('input');
-    subsChk.type = 'checkbox';
-    subsChk.id = 'uniget-subs';
-    subsChk.checked = localStorage.getItem('uniget_ext_subs') === 'true';
-    subsLbl.append(subsChk, document.createTextNode(t('subs')));
-    optionsRow.append(plLbl, quickLbl, subsLbl);
-
-    const trimGrid = document.createElement('div');
-    trimGrid.className = 'uniget-trim-grid';
-    const createTimeInput = (placeholder, id) => {
-        const inp = document.createElement('input');
-        inp.className = 'uniget-input-small';
-        inp.placeholder = placeholder;
-        inp.title = 'HH:MM:SS';
-        inp.id = id;
-        return inp;
+    // Bazı siteler innerHTML'i engeller (Trusted Types); çizim düğüm düğüm kurulur.
+    function icon(...paths) {
+        const ns = 'http://www.w3.org/2000/svg';
+        const svg = document.createElementNS(ns, 'svg');
+        svg.setAttribute('viewBox', '0 0 20 20');
+        svg.setAttribute('class', 'uniget-icon');
+        for (const [d, className] of paths) {
+            const path = document.createElementNS(ns, 'path');
+            path.setAttribute('d', d);
+            if (className) path.setAttribute('class', className);
+            svg.append(path);
+        }
+        return svg;
+    }
+    const ICONS = {
+        download: icon(['M10 3v8M6.6 8L10 11.4 13.4 8', 'uniget-arrow'], ['M3.5 13v3.5h13V13']),
+        done: icon(['M4.5 10.5l3.8 3.8L15.5 6.5']),
+        error: icon(['M10 4.5v6.5M10 15.2v.1'])
     };
-    const startTimeInp = createTimeInput(t('start_time'), 'uniget-start');
-    const endTimeInp = createTimeInput(t('end_time'), 'uniget-end');
-    trimGrid.append(startTimeInp, endTimeInp);
 
-    const btnStart = document.createElement('button');
-    btnStart.className = 'uniget-btn-primary';
-    btnStart.innerText = t('download');
+    const btnFill = h('span', 'uniget-mini-fill');
+    const btn = h('div', 'uniget-mini-btn', { title: 'UniGet' }, [btnFill, ICONS.download]);
 
-    const progCont = document.createElement('div');
-    progCont.className = 'uniget-prog-cont';
-    progCont.dataset.display = 'flex';
-    const progInfo = document.createElement('div');
-    progInfo.className = 'uniget-prog-info';
-    const progPct = document.createElement('span');
-    const progSpeed = document.createElement('span');
-    progInfo.append(progPct, progSpeed);
-    const progOuter = document.createElement('div');
-    progOuter.className = 'uniget-prog-outer';
-    const progBar = document.createElement('div');
-    progBar.className = 'uniget-progress-bar';
-    progOuter.appendChild(progBar);
-    progCont.append(progInfo, progOuter);
+    const thumbnail = h('img', 'uniget-thumb', { alt: '' });
+    thumbnail.addEventListener('error', () => thumbnail.removeAttribute('src'));
+    const videoTitle = h('span', 'uniget-title');
+    const videoSub = h('span', 'uniget-sub');
+    const rowFill = h('span', 'uniget-fill');
+    const row = h('div', 'uniget-row', {}, [rowFill, thumbnail, h('div', '', {}, [videoTitle, videoSub])]);
+    const errorText = h('p', 'uniget-error', { hidden: true });
+    errorText.setAttribute('role', 'alert');
 
-    popup.append(infoSection, qualitySelect, trimGrid, optionsRow, btnStart, progCont);
-    document.body.appendChild(popup);
+    const qualitySelect = h('select', '', { ariaLabel: t('quality') }, [
+        ['best', t('best')], ['2160', '2160p (4K)'], ['1440', '1440p'], ['1080', '1080p'], ['720', '720p'], ['480', '480p'], ['audio', t('audio')]
+    ].map(([value, text]) => h('option', '', { value, textContent: text })));
+    const btnStart = h('button', 'uniget-primary', { type: 'button' });
+
+    const check = (key, checked) => {
+        const input = h('input', '', { type: 'checkbox', checked });
+        return [input, h('label', 'uniget-check', {}, [input, t(key)])];
+    };
+    const time = (key) => {
+        const input = h('input', 'uniget-time', { type: 'text', placeholder: '00:00:00' });
+        return [input, h('label', 'uniget-field', {}, [t(key), input])];
+    };
+    const [startTimeInp, startField] = time('start_time');
+    const [endTimeInp, endField] = time('end_time');
+    const [plChk, plLabel] = check('playlist', false);
+    const [subsChk, subsLabel] = check('subs', localStorage.getItem('uniget_ext_subs') === 'true');
+    const [quickChk, quickLabel] = check('quick_mode', localStorage.getItem('uniget_ext_quick') === 'true');
+    const options = h('div', 'uniget-options', { hidden: true }, [startField, endField, plLabel, subsLabel, quickLabel]);
+    const moreBtn = h('button', 'uniget-more', { type: 'button', textContent: t('options'), ariaExpanded: 'false' });
+
+    const popup = h('div', 'uniget-popup', { role: 'dialog', ariaLabel: 'UniGet' }, [
+        row, errorText, h('div', 'uniget-main', {}, [qualitySelect, btnStart]), moreBtn, options
+    ]);
+    for (const el of [btn, popup]) {
+        el.dataset.display = el === btn ? 'flex' : 'block';
+        setVisible(el, false);
+        document.body.appendChild(el);
+    }
+
+    // idle → checking → downloading → done | error. Panel ve düğme aynı durumu gösterir.
+    function setState(next, { progress = 0, text = '' } = {}) {
+        state = next;
+        clearTimeout(resetTimer);
+        popup.dataset.state = btn.dataset.state = next;
+        const full = next === 'done' ? 1 : next === 'downloading' ? progress / 100 : 0;
+        rowFill.style.transform = next === 'checking' ? '' : `scaleX(${full})`;
+        btnFill.style.transform = `scaleY(${full})`;
+        btn.querySelector('svg').replaceWith(ICONS[next] || ICONS.download);
+        btn.title = next === 'error' ? `UniGet: ${text}` : 'UniGet';
+
+        const idle = next === 'idle' || next === 'error';
+        errorText.hidden = next !== 'error';
+        errorText.textContent = text;
+        videoSub.textContent = idle ? (currentVideoInfo?.author || '') : text;
+        qualitySelect.hidden = moreBtn.hidden = !idle;
+        if (!idle) options.hidden = true;
+        else options.hidden = moreBtn.ariaExpanded !== 'true';
+        btnStart.disabled = next === 'checking' || next === 'downloading';
+        btnStart.textContent = t({ idle: 'download', checking: 'checking', downloading: 'downloading', done: 'copy_file', error: 'retry' }[next]);
+
+        // Panel kapalıyken sonuç düğmede birkaç saniye durur, sonra eski hâline döner.
+        if (next === 'done' || next === 'error') {
+            resetTimer = setTimeout(() => {
+                if (popup.style.display === 'none') setState('idle');
+                requestPositionUpdate();
+            }, 3000);
+        }
+        requestPositionUpdate();
+    }
 
     function updatePosition() {
         positionRaf = null;
@@ -311,11 +309,11 @@
         const isMouseInside = mouseX >= rect.left && mouseX <= rect.right &&
             mouseY >= rect.top && mouseY <= rect.bottom;
         const shouldShow = (isMouseInside && Date.now() - lastActivity < 2500) ||
-            isMouseOverBtn || popup.style.display !== 'none';
+            isMouseOverBtn || popup.style.display !== 'none' || state !== 'idle';
 
         if (shouldShow) {
             btn.style.top = `${Math.round(rect.top + 15)}px`;
-            btn.style.left = `${Math.round(rect.left + rect.width / 2 - 16)}px`;
+            btn.style.left = `${Math.round(rect.left + rect.width / 2 - 19)}px`;
             btn.style.opacity = '1';
             btn.style.pointerEvents = 'auto';
             setVisible(btn, true);
@@ -341,47 +339,13 @@
         positionFallbackTimer = setInterval(requestPositionUpdate, document.hidden ? 5000 : 1800);
     }
 
-    async function checkAppHealth() {
+    async function isAppOnline() {
         try {
             const result = await bgFetch(`${API_BASE}/api/health`);
-            isAppOnline = !!result && !result.error;
+            return !!result && !result.error;
         } catch {
-            isAppOnline = false;
+            return false;
         }
-        statusDot.classList.toggle('online', isAppOnline);
-        btn.title = isAppOnline ? 'UniGet - bağlı' : 'UniGet - bağlı değil';
-        if (!isAppOnline) showOfflineBanner();
-        else hideOfflineBanner();
-    }
-
-    function showOfflineBanner() {
-        if (document.getElementById('uniget-offline-banner')) return;
-        const b = document.createElement('div');
-        b.id = 'uniget-offline-banner';
-        b.className = 'uniget-offline-pill';
-        b.append(
-            Object.assign(document.createElement('span'), { className: 'uniget-pill-dot' }),
-            document.createTextNode(`${t('offline')} `)
-        );
-        const link = document.createElement('a');
-        link.href = API_BASE;
-        link.target = '_blank';
-        link.rel = 'noreferrer';
-        link.innerText = t('open_link');
-        b.appendChild(link);
-        document.body.appendChild(b);
-    }
-
-    function hideOfflineBanner() {
-        document.getElementById('uniget-offline-banner')?.remove();
-    }
-
-    function scheduleHealthCheck() {
-        clearTimeout(healthTimer);
-        healthTimer = setTimeout(async () => {
-            await checkAppHealth();
-            scheduleHealthCheck();
-        }, document.hidden ? 45000 : 15000);
     }
 
     async function loadInfo(video) {
@@ -410,91 +374,71 @@
             body: JSON.stringify({ url }),
             timeout: 25000
         });
-        if (!result || result.error) throw new Error(result?.error || 'Media could not be verified');
-        if (result.downloadable === false || result.mediaType === 'image') {
-            throw new Error('Bu baglanti video/ses gibi gorunmuyor.');
-        }
+        if (!result || result.error) throw new Error(readError(result?.error));
+        if (result.downloadable === false || result.mediaType === 'image') throw new Error(t('not_media'));
         return result;
     }
 
-    function openPopup(anchorRect, video = getBestVideo(), forcedUrl = null) {
-        targetUrl = forcedUrl || getCanonicalMediaUrl(video);
-        popup.classList.remove('closing');
-        setVisible(popup, true);
-        popup.classList.add('visible');
-
-        const popupH = 360;
-        const top = anchorRect ? Math.min(window.innerHeight - popupH - 10, Math.round(anchorRect.bottom + 8)) : 20;
-        const left = anchorRect ? Math.max(10, Math.min(window.innerWidth - 360, Math.round(anchorRect.left - 150))) : 'auto';
-        popup.style.top = `${top}px`;
-        popup.style.left = typeof left === 'number' ? `${left}px` : 'auto';
-        popup.style.right = typeof left === 'string' ? '20px' : 'auto';
-
-        loadInfo(video);
-        setVisible(btnStart, true);
-        btnStart.disabled = false;
-        btnStart.classList.remove('uniget-btn-loading');
-        btnStart.innerText = t('download');
-        setVisible(progCont, false);
-        progBar.style.background = 'var(--uniget-accent)';
-        if (pollTimer) clearTimeout(pollTimer);
-        qualitySelect.focus({ preventScroll: true });
+    // Sunucu hatası "HTTP 500: {"error":"..."}" biçiminde gelir; yalnızca cümle gösterilir.
+    function readError(message) {
+        const text = String(message || '').replace(/^error:/, '');
+        const json = text.match(/\{.*\}/s);
+        try { return JSON.parse(json[0]).error.slice(0, 200); } catch { return text.slice(0, 200) || t('error'); }
     }
 
-    function pollDownload(id) {
+    function openPopup(anchorRect, video = getBestVideo(), forcedUrl = null) {
+        const nextUrl = forcedUrl || getCanonicalMediaUrl(video);
+        // Süren indirmenin paneli yeniden açılınca ilerleme kaybolmaz.
+        const keep = nextUrl === targetUrl && state !== 'idle' && state !== 'error';
+        targetUrl = nextUrl;
+        if (!keep) {
+            clearTimeout(pollTimer);
+            setState('idle');
+            loadInfo(video);
+        }
+        setVisible(popup, true);
+
+        const top = anchorRect ? Math.min(window.innerHeight - popup.offsetHeight - 10, Math.round(anchorRect.bottom + 8)) : 20;
+        popup.style.top = `${Math.max(10, top)}px`;
+        popup.style.left = anchorRect ? `${Math.max(10, Math.min(window.innerWidth - popup.offsetWidth - 10, Math.round(anchorRect.left + anchorRect.width / 2 - popup.offsetWidth / 2)))}px` : 'auto';
+        popup.style.right = anchorRect ? 'auto' : '20px';
+        btnStart.focus({ preventScroll: true });
+        requestPositionUpdate();
+    }
+
+    function pollDownload(id, shown = 0) {
         clearTimeout(pollTimer);
         pollTimer = setTimeout(async () => {
-            try {
-                const dl = await bgFetch(`${API_BASE}/api/status/${id}`);
-                if (!dl || dl.error) throw new Error(dl?.error || 'status unavailable');
-                const status = String(dl.status || '');
-                if (status === 'completed') {
-                    progPct.innerText = '100%';
-                    progBar.style.width = '100%';
-                    progBar.style.background = 'var(--uniget-accent)';
-                    progSpeed.innerText = t('completed');
-                    setTimeout(hidePopup, 1800);
-                    return;
-                }
-                if (status === 'failed' || status.startsWith('error:')) {
-                    progSpeed.innerText = (dl.errorDetail || status.replace('error:', '') || t('error')).slice(0, 120);
-                    progBar.style.background = 'var(--uniget-danger)';
-                    setVisible(btnStart, true);
-                    btnStart.disabled = false;
-                    btnStart.classList.remove('uniget-btn-loading');
-                    btnStart.innerText = t('download');
-                    setVisible(progCont, false);
-                    return;
-                }
-                const p = dl.progress || 0;
-                progPct.innerText = `${p}%`;
-                progBar.style.width = `${p}%`;
-                progSpeed.innerText = dl.speed || t('processing');
-                pollDownload(id);
-            } catch {
-                setVisible(btnStart, true);
-                btnStart.disabled = false;
-                btnStart.innerText = t('download');
-                setVisible(progCont, false);
+            let dl = null;
+            try { dl = await bgFetch(`${API_BASE}/api/status/${id}`); } catch {}
+            if (id !== downloadId || state !== 'downloading') return;
+            if (!dl || dl.error) return setState('error', { text: t('offline') });
+            const status = String(dl.status || '');
+            if (status === 'completed') return setState('done', { text: t('done') });
+            if (status === 'failed' || status.startsWith('error:')) {
+                return setState('error', { text: readError(dl.errorDetail || status.replace(/^failed$/, '')) });
             }
+            // Görüntü ve ses ayrı iner; ikinci dosyada yüzde geri kaçmasın.
+            const progress = Math.max(shown, Math.floor(dl.progress || 0));
+            const speed = /\d/.test(dl.speed || '') ? dl.speed.replace('iB/s', 'B/s') : '';
+            const percent = (progress / 100).toLocaleString(userLang, { style: 'percent' });
+            setState('downloading', { progress, text: progress ? [percent, speed].filter(Boolean).join(', ') : t('starting') });
+            pollDownload(id, progress);
         }, 500);
     }
 
     async function queueDownload() {
-        if (isQueueing) return;
-        isQueueing = true;
-        btnStart.disabled = true;
-        btnStart.classList.add('uniget-btn-loading');
-        btnStart.innerText = t('processing');
-
+        if (state === 'checking' || state === 'downloading') return;
+        const url = targetUrl;
+        setState('checking', { text: t('checking') });
         try {
-            if (!isAppOnline) throw new Error(t('offline'));
-            await validateMediaBeforeDownload(targetUrl);
+            if (!await isAppOnline()) throw new Error(t('offline'));
+            await validateMediaBeforeDownload(url);
             const res = await bgFetch(`${API_BASE}/api/download`, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    url: targetUrl,
+                    url,
                     title: currentVideoInfo ? currentVideoInfo.title : (document.title || 'Video').replace(' - YouTube', ''),
                     thumbnail: currentVideoInfo?.thumbnail || null,
                     quality: qualitySelect.value,
@@ -505,20 +449,26 @@
                     endTime: endTimeInp.value.trim() || null
                 })
             });
-
-            if (!res || !res.id) throw new Error((res && res.error) || 'No download ID');
-            setVisible(btnStart, false);
-            setVisible(progCont, true);
-            progBar.style.width = '0%';
+            if (!res || !res.id) throw new Error(readError(res && res.error));
+            // Beklerken başka bir video seçildiyse panel artık onu gösteriyordur.
+            if (url !== targetUrl) return;
+            downloadId = res.id;
+            setState('downloading', { text: t('starting') });
             pollDownload(res.id);
         } catch (e) {
-            alert(`UniGet: ${e.message}`);
-            btnStart.disabled = false;
-            btnStart.classList.remove('uniget-btn-loading');
-            btnStart.innerText = t('download');
-        } finally {
-            isQueueing = false;
+            if (url === targetUrl) setState('error', { text: e.message });
         }
+    }
+
+    async function copyFile() {
+        btnStart.disabled = true;
+        const res = await bgFetch(`${API_BASE}/api/copy-file`, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: downloadId })
+        }).catch((e) => ({ error: e.message }));
+        btnStart.disabled = false;
+        videoSub.textContent = res && res.success ? t('copied') : readError(res && res.error);
     }
 
     document.addEventListener('mousemove', (e) => {
@@ -541,25 +491,32 @@
     btn.onclick = (e) => {
         e.stopPropagation();
         const video = getBestVideo();
-        targetUrl = getCanonicalMediaUrl(video);
-        if (quickChk.checked) {
+        const url = getCanonicalMediaUrl(video);
+        if (quickChk.checked && state === 'idle') {
+            targetUrl = url;
             applyInfo(getFastInfo(video));
             queueDownload();
             return;
         }
-        openPopup(btn.getBoundingClientRect(), video, targetUrl);
+        openPopup(btn.getBoundingClientRect(), video, url);
     };
 
-    btnStart.onclick = () => queueDownload();
+    btnStart.onclick = () => (state === 'done' ? copyFile() : queueDownload());
+    moreBtn.onclick = () => {
+        options.hidden = !options.hidden;
+        moreBtn.ariaExpanded = String(!options.hidden);
+        // Alttaki seçenekler pencerenin dışında kalmasın
+        popup.style.top = `${Math.max(10, Math.min(popup.offsetTop, window.innerHeight - popup.offsetHeight - 10))}px`;
+    };
 
-    // Enter anywhere in the panel starts the download, like a dialog
-    [qualitySelect, startTimeInp, endTimeInp].forEach((el) => {
-        el.addEventListener('keydown', (e) => {
-            if (e.key === 'Enter') {
-                e.preventDefault();
-                btnStart.disabled ? null : queueDownload();
-            }
-        });
+    // Sayfanın kısayolları (YouTube'da k, m, f) panelde yazarken çalışmasın.
+    popup.addEventListener('keydown', (e) => {
+        if (e.key === 'Escape') return;
+        e.stopPropagation();
+        if (e.key === 'Enter' && e.target.matches('input[type="text"], select')) {
+            e.preventDefault();
+            queueDownload();
+        }
     });
 
     quickChk.addEventListener('change', () => {
@@ -572,14 +529,12 @@
     document.addEventListener('keydown', (e) => {
         if (e.key === 'Escape' && popup.style.display !== 'none') {
             hidePopup();
-            if (pollTimer) clearTimeout(pollTimer);
         }
     });
 
     document.addEventListener('click', (e) => {
         if (!popup.contains(e.target) && e.target !== btn && !btn.contains(e.target)) {
             hidePopup();
-            if (pollTimer) clearTimeout(pollTimer);
         }
     }, true);
 
@@ -588,7 +543,6 @@
     document.addEventListener('visibilitychange', () => {
         cachedVideo = null;
         startPositionFallback();
-        scheduleHealthCheck();
         requestPositionUpdate();
     });
 
@@ -608,6 +562,4 @@
 
     requestPositionUpdate();
     startPositionFallback();
-    checkAppHealth();
-    scheduleHealthCheck();
 })();

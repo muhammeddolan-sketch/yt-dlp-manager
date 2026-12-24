@@ -1,1746 +1,954 @@
-// UniGet Pro - Core Application Logic
-window.addEventListener('load', () => {
-    const socket = typeof io !== 'undefined' ? io({ transports: ['websocket', 'polling'] }) : null;
-    const addModal = document.getElementById('addModal');
-    const addForm = document.getElementById('addForm');
-    const addUrlInput = document.getElementById('addUrlInput');
-    const addSubmitBtn = document.getElementById('addSubmitBtn');
-    const addPlaylistCheck = document.getElementById('addPlaylistCheck');
-    const downloadList = document.getElementById('downloadList');
-    const newDownloadBtn = document.getElementById('newDownloadBtn');
-    const appContainer = document.querySelector('.app-container');
-    const sidebarCollapseBtn = document.getElementById('sidebarCollapseBtn');
-    const libraryViewLabelEl = document.getElementById('libraryViewLabel');
-    const countAllEl = document.getElementById('countAll');
-    const countDownloadingEl = document.getElementById('countDownloading');
-    const countCompletedEl = document.getElementById('countCompleted');
-    const librarySummaryEl = document.getElementById('librarySummary');
-    const infoModal = document.getElementById('infoModal');
-    const closeModal = document.querySelector('.close-modal');
-    const confirmDownload = document.getElementById('confirmDownload');
-    const qualityOption = document.getElementById('qualityOption');
-    const modalPlaylistCheck = document.getElementById('modalPlaylistCheck');
-    const modalAutoOpenCheck = document.getElementById('modalAutoOpenCheck');
-    const openFolderGlobal = document.getElementById('openFolderGlobal') || document.getElementById('openFolderBtn');
-    const clearCompletedBtn = document.getElementById('clearCompletedBtn') || document.getElementById('clearListBtn');
-    const navItems = document.querySelectorAll('.nav-item[data-view], .sidebar-item[data-view]');
-    const langSelect = document.getElementById('langSelect');
-    const openSettingsBtn = document.getElementById('openSettingsBtn');
-    const settingsModal = document.getElementById('settingsModal');
-    const closeSettings = document.querySelector('.close-settings');
-    const powerModeSelect = document.getElementById('powerModeSelect');
-    const rateLimitInput = document.getElementById('rateLimitInput');
-    const smartRetryCheck = document.getElementById('smartRetryCheck');
-    const lowNoiseNotificationCheck = document.getElementById('lowNoiseNotificationCheck');
-    const sleepAfterDownloadCheck = document.getElementById('sleepAfterDownloadCheck');
-    const soundEffectsCheck = document.getElementById('soundEffectsCheck');
-    const accentColorInput = document.getElementById('accentColorInput');
-    const globalHotkeyInput = document.getElementById('globalHotkeyInput');
-    const useBrowserCookiesCheck = document.getElementById('useBrowserCookiesCheck');
-    const cookiesBrowserSelect = document.getElementById('cookiesBrowserSelect');
-    const checkUpdatesBtn = document.getElementById('checkUpdatesBtn');
-    const updateStatus = document.getElementById('updateStatus');
-    const installUpdateBtn = document.getElementById('installUpdateBtn');
-    const profileOption = document.getElementById('profileOption');
-    const setupModal = document.getElementById('setupModal');
-    const openSetupBtn = document.getElementById('openSetupBtn');
-    const closeSetup = document.querySelector('.close-setup');
-    const closeSetupBtn = document.getElementById('closeSetupBtn');
-    const toolStatus = document.getElementById('toolStatus');
-    const installFfmpegBtn = document.getElementById('installFfmpegBtn');
-    const updateYtDlpBtn = document.getElementById('updateYtDlpBtn');
-    const repairBanner = document.getElementById('repairBanner');
-    const repairTitle = document.getElementById('repairTitle');
-    const repairDesc = document.getElementById('repairDesc');
-    const repairToolsBtn = document.getElementById('repairToolsBtn');
-    const repairToolsSettingsBtn = document.getElementById('repairToolsSettingsBtn');
-    const repairDismissBtn = document.getElementById('repairDismissBtn');
-    const appVersionEl = document.getElementById('appVersion');
-    const firefoxAddonBtn = document.getElementById('firefoxAddonBtn');
-    const chromePackageBtn = document.getElementById('chromePackageBtn');
-    const openExtensionFolderBtn = document.getElementById('openExtensionFolderBtn');
-    const extensionVersionBadge = document.getElementById('extensionVersionBadge');
-    const extensionStatusText = document.getElementById('extensionStatusText');
-    const extensionStatusBox = document.getElementById('extensionStatusBox');
+// UniGet arayüzü: solda liste, sağda seçili video. Metinler i18n.js'te, kararlar DESIGN.md'de.
+(() => {
+    const $ = (id) => document.getElementById(id);
+    const bridge = window.unigetAPI || null;
+    const FIREFOX_ADDON = 'https://addons.mozilla.org/tr/firefox/addon/yt-dlm-web-helper/';
 
-    let currentVideoInfo = null;
-    let activeDownloads = {};
-    let currentView = 'all';
-    let searchQuery = '';
-    let activeDetailsId = null;
-    let lastNotifyById = {};
-    const apiJsonHeaders = { 'Content-Type': 'application/json', 'X-UniGet-Client': 'desktop' };
-    const apiClientHeaders = { 'X-UniGet-Client': 'desktop' };
-    const firefoxAddonUrl = 'https://addons.mozilla.org/tr/firefox/addon/yt-dlm-web-helper/';
-    const chromePackageUrl = `${window.location.origin}/extension/chrome-package`;
-    let audioContext = null;
-    let soundEnabled = localStorage.getItem('uniget_sound_effects') !== 'false';
+    let items = {};
+    let selectedId = null;
+    let query = '';
+    let localSeq = 0;
+    const finishedAt = {};
+    const FINISH_MS = 1100;
+    const notified = new Set();
 
-    async function syncVisibleAppVersion() {
-        try {
-            const res = await fetch('/api/health', { headers: apiClientHeaders });
-            if (!res.ok) return;
-            const data = await res.json();
-            if (!data.version) return;
-            document.querySelectorAll('.version').forEach((el) => {
-                el.textContent = `v${data.version}`;
-            });
-        } catch(e) {}
-    }
+    // ── Yardımcılar ───────────────────────────────────────────────
+    const esc = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+    const fill = (key, vars) => t(key).replace(/\{(\w+)\}/g, (_, name) => vars[name]);
+    const lower = (value) => String(value || '').toLocaleLowerCase(currentLang);
 
-    syncVisibleAppVersion();
-
-    if (soundEffectsCheck) {
-        soundEffectsCheck.checked = soundEnabled;
-        soundEffectsCheck.addEventListener('change', () => {
-            soundEnabled = soundEffectsCheck.checked;
-            localStorage.setItem('uniget_sound_effects', String(soundEnabled));
-            if (soundEnabled) playSound('toggle');
-        });
-    }
-
-    if (accentColorInput) {
-        accentColorInput.addEventListener('change', () => {
-            const c = accentColorInput.value;
-            document.documentElement.style.setProperty('--accent', c);
-            document.documentElement.style.setProperty('--accent-hover', c);
-            localStorage.setItem('uniget_accent', c);
-        });
-    }
-
-    // globalHotkeyInput listener attached later (after declarations)
-    function getAudioContext() {
-        if (!soundEnabled || !window.AudioContext && !window.webkitAudioContext) return null;
-        if (!audioContext) {
-            const AudioCtx = window.AudioContext || window.webkitAudioContext;
-            audioContext = new AudioCtx();
-        }
-        if (audioContext.state === 'suspended') audioContext.resume().catch(() => {});
-        return audioContext;
-    }
-
-    function playTone(ctx, start, freq, duration, volume, type = 'sine') {
-        const oscillator = ctx.createOscillator();
-        const gain = ctx.createGain();
-        oscillator.type = type;
-        oscillator.frequency.setValueAtTime(freq, start);
-        gain.gain.setValueAtTime(0.0001, start);
-        gain.gain.exponentialRampToValueAtTime(volume, start + 0.012);
-        gain.gain.exponentialRampToValueAtTime(0.0001, start + duration);
-        oscillator.connect(gain);
-        gain.connect(ctx.destination);
-        oscillator.start(start);
-        oscillator.stop(start + duration + 0.02);
-    }
-
-    function playSound(name) {
-        const ctx = getAudioContext();
-        if (!ctx) return;
-        const now = ctx.currentTime;
-        const sounds = {
-            tap: [[0, 520, 0.045, 0.018, 'sine']],
-            toggle: [[0, 420, 0.045, 0.018, 'sine'], [0.045, 560, 0.055, 0.016, 'sine']],
-            open: [[0, 460, 0.05, 0.017, 'triangle'], [0.05, 620, 0.06, 0.014, 'triangle']],
-            start: [[0, 360, 0.055, 0.018, 'triangle'], [0.06, 520, 0.075, 0.018, 'triangle']],
-            success: [[0, 480, 0.065, 0.018, 'sine'], [0.07, 640, 0.08, 0.018, 'sine'], [0.15, 820, 0.11, 0.014, 'sine']],
-            error: [[0, 260, 0.085, 0.018, 'sawtooth'], [0.09, 180, 0.11, 0.014, 'sawtooth']]
-        };
-        (sounds[name] || sounds.tap).forEach(([offset, freq, duration, volume, type]) => {
-            playTone(ctx, now + offset, freq, duration, volume, type);
-        });
-    }
-
-    function openExternalUrl(url) {
-        try {
-            if (!window.unigetAPI || !window.unigetAPI.openExternal(url)) throw new Error('openExternal unavailable');
-        } catch(e) {
-            window.open(url, '_blank');
-        }
-    }
-
-    async function copyText(text) {
-        const value = String(text || '').trim();
-        if (!value) return false;
-        try {
-            if (navigator.clipboard && navigator.clipboard.writeText) {
-                await navigator.clipboard.writeText(value);
-                return true;
-            }
-        } catch(e) {}
-        try {
-            const area = document.createElement('textarea');
-            area.value = value;
-            area.style.position = 'fixed';
-            area.style.opacity = '0';
-            document.body.appendChild(area);
-            area.select();
-            const ok = document.execCommand('copy');
-            area.remove();
-            return ok;
-        } catch(e) {
-            return false;
-        }
-    }
-
-    document.addEventListener('pointerdown', (e) => {
-        if (e.target.closest('button, .nav-item, select, input[type="checkbox"]')) {
-            playSound('tap');
-        }
-    }, { passive: true });
-
-    function mergeDownload(dl) {
-        if (!dl || !dl.id) return;
-        // Ignore partial progress payloads for downloads we don't know about,
-        // so cancelled/ghost entries can't create empty cards.
-        if (!activeDownloads[dl.id] && !dl.title && !dl.url) return;
-        if (!activeDownloads[dl.id]) activeDownloads[dl.id] = dl;
-        else Object.assign(activeDownloads[dl.id], dl);
-        if (downloadMatchesCurrentView(activeDownloads[dl.id])) {
-            updateCard(activeDownloads[dl.id]);
-        } else {
-            document.getElementById(`dl-${dl.id}`)?.remove();
-            if (downloadList && !downloadList.querySelector('.download-card')) renderList();
-        }
-        refreshLibraryMeta();
-    }
-
-    async function refreshDownloads() {
-        try {
-            const res = await fetch('/api/downloads', { headers: apiClientHeaders });
-            if (!res.ok) return;
-            const data = await res.json();
-            // Skip the full reconcile when nothing meaningful changed
-            // (the 5s poll overlaps with socket progress updates).
-            const sig = downloadsSignature(data);
-            if (sig === lastDownloadsSig) return;
-            lastDownloadsSig = sig;
-            activeDownloads = data;
-            renderList();
-        } catch(e) {}
-    }
-
-    function downloadsSignature(map) {
-        const parts = [];
-        for (const id in map) {
-            const dl = map[id];
-            if (!dl) continue;
-            parts.push(`${id}:${dl.status || ''}:${Math.round(Number(dl.progress) || 0)}`);
-        }
-        return parts.join('|');
-    }
-    let lastDownloadsSig = '';
-
-    // Theme Initialization
-    const savedTheme = localStorage.getItem('uniget_theme') || (window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
-    document.documentElement.setAttribute('data-theme', savedTheme);
-
-    const savedAccent = localStorage.getItem('uniget_accent');
-    if (savedAccent) {
-        document.documentElement.style.setProperty('--accent', savedAccent);
-        document.documentElement.style.setProperty('--accent-hover', savedAccent);
-    }
-
-    const themeToggleBtn = document.getElementById('themeToggleBtn');
-    if (themeToggleBtn) {
-        themeToggleBtn.innerHTML = savedTheme === 'dark' ? '<i class="fas fa-sun"></i>' : '<i class="fas fa-moon"></i>';
-        themeToggleBtn.addEventListener('click', () => {
-            const current = document.documentElement.getAttribute('data-theme');
-            const nextTheme = current === 'dark' ? 'light' : 'dark';
-            document.documentElement.setAttribute('data-theme', nextTheme);
-            localStorage.setItem('uniget_theme', nextTheme);
-            themeToggleBtn.innerHTML = nextTheme === 'dark' ? '<i class="fas fa-sun"></i>' : '<i class="fas fa-moon"></i>';
-            if (activeDetailsId && activeDownloads[activeDetailsId]) drawChart(activeDownloads[activeDetailsId]);
-        });
-    }
-
-    // Language Initialization
-    if (langSelect) {
-        if (typeof currentLang !== 'undefined') langSelect.value = currentLang;
-        langSelect.addEventListener('change', (e) => {
-            if (typeof setLanguage === 'function') setLanguage(e.target.value);
-        });
-        
-        window.onLangChange = (lang) => {
-            try {
-                if (window.unigetAPI) window.unigetAPI.changeLang(lang);
-            } catch(e) { /* Non-Electron environment */ }
-        };
-        
-        if (typeof updateUI === 'function') updateUI(); 
-    }
-
-    // Autostart Status — prefer the Electron IPC bridge (works on Windows);
-    // fall back to the Linux desktop-file API served by the backend.
-    const autostartCheck = document.getElementById('autostartCheck');
-    const useIpcAutostart = !!(window.unigetAPI && window.unigetAPI.getAutostart);
-    if (autostartCheck && useIpcAutostart) {
-        window.unigetAPI.getAutostart().then((data) => {
-            autostartCheck.checked = !!(data && data.enabled);
-            if (data && data.supported === false) {
-                const row = autostartCheck.closest('.switch-container');
-                if (row) row.style.opacity = '0.55';
-            }
-        }).catch(e => console.warn('Autostart error:', e));
-
-        autostartCheck.addEventListener('change', async () => {
-            try {
-                await window.unigetAPI.setAutostart(autostartCheck.checked);
-            } catch (e) {
-                console.error(e);
-            }
-        });
-    } else if (autostartCheck) {
-        fetch('/api/autostart/status').then(r => r.json()).then(data => {
-            autostartCheck.checked = data.enabled;
-        }).catch(e => console.warn('Autostart error:', e));
-
-        autostartCheck.addEventListener('change', async () => {
-            await fetch('/api/autostart', {
-                method: 'POST',
-                headers: apiJsonHeaders,
-                body: JSON.stringify({ enabled: autostartCheck.checked })
-            }).catch(e => console.error(e));
-        });
-    }
-
-    // Download Directory Settings
-    const downloadDirInput = document.getElementById('downloadDirInput');
-    const saveDirBtn = document.getElementById('saveDirBtn');
-    const selectDirBtn = document.getElementById('selectDirBtn');
-    const maxConcurrentInput = document.getElementById('maxConcurrentInput');
-    const outputTemplateInput = document.getElementById('outputTemplateInput');
-    const historyRetentionInput = document.getElementById('historyRetentionInput');
-    const postDownloadCommandInput = document.getElementById('postDownloadCommandInput');
-    // globalHotkeyInput already declared above
-
-    if (downloadDirInput && saveDirBtn) {
-        fetch('/api/settings').then(r => r.json()).then(data => {
-            if (data.downloadDir) downloadDirInput.value = data.downloadDir;
-            if (powerModeSelect && data.powerMode) powerModeSelect.value = data.powerMode;
-            if (rateLimitInput && typeof data.rateLimitKbps !== 'undefined') rateLimitInput.value = data.rateLimitKbps;
-            if (maxConcurrentInput && typeof data.maxConcurrent !== 'undefined') maxConcurrentInput.value = data.maxConcurrent;
-            if (outputTemplateInput && typeof data.outputTemplate !== 'undefined') outputTemplateInput.value = data.outputTemplate;
-            if (historyRetentionInput && typeof data.historyRetentionDays !== 'undefined') historyRetentionInput.value = data.historyRetentionDays;
-            if (postDownloadCommandInput && typeof data.postDownloadCommand !== 'undefined') postDownloadCommandInput.value = data.postDownloadCommand;
-            if (globalHotkeyInput && typeof data.globalHotkey !== 'undefined') globalHotkeyInput.value = data.globalHotkey;
-            const savedAccent2 = localStorage.getItem('uniget_accent');
-            if (accentColorInput && savedAccent2) accentColorInput.value = savedAccent2;
-            if (smartRetryCheck) smartRetryCheck.checked = data.smartRetry !== false;
-            if (lowNoiseNotificationCheck) lowNoiseNotificationCheck.checked = data.lowNoiseNotifications !== false;
-            if (sleepAfterDownloadCheck) sleepAfterDownloadCheck.checked = data.sleepAfterDownload === true;
-            if (useBrowserCookiesCheck) useBrowserCookiesCheck.checked = data.useBrowserCookies === true;
-            if (cookiesBrowserSelect && data.cookiesBrowser) cookiesBrowserSelect.value = data.cookiesBrowser;
-        });
-
-        refreshToolStatus();
-
-        if (selectDirBtn) {
-            selectDirBtn.addEventListener('click', async () => {
-                try {
-                    const selectedPath = window.unigetAPI ? await window.unigetAPI.selectFolder() : null;
-                    if (selectedPath) {
-                        downloadDirInput.value = selectedPath;
-                        saveDirBtn.style.display = 'block';
-                    }
-                } catch (e) { console.error('Folder selection error:', e); }
-            });
-        }
-
-        downloadDirInput.addEventListener('input', () => {
-            saveDirBtn.style.display = 'block';
-        });
-
-        saveDirBtn.addEventListener('click', async () => {
-            saveDirBtn.disabled = true;
-            try {
-                const res = await fetch('/api/settings', {
-                    method: 'POST',
-                    headers: apiJsonHeaders,
-                    body: JSON.stringify({
-                        downloadDir: downloadDirInput.value.trim(),
-                        powerMode: powerModeSelect ? powerModeSelect.value : 'auto',
-                        rateLimitKbps: rateLimitInput ? Number(rateLimitInput.value || 0) : 0,
-                        smartRetry: smartRetryCheck ? smartRetryCheck.checked : true,
-                        lowNoiseNotifications: lowNoiseNotificationCheck ? lowNoiseNotificationCheck.checked : true,
-                        sleepAfterDownload: sleepAfterDownloadCheck ? sleepAfterDownloadCheck.checked : false,
-                        useBrowserCookies: useBrowserCookiesCheck ? useBrowserCookiesCheck.checked : false,
-                        cookiesBrowser: cookiesBrowserSelect ? cookiesBrowserSelect.value : 'chrome',
-                        maxConcurrent: maxConcurrentInput ? Number(maxConcurrentInput.value || 5) : 5,
-                        outputTemplate: outputTemplateInput ? outputTemplateInput.value.trim() : '',
-                        historyRetentionDays: historyRetentionInput ? Number(historyRetentionInput.value || 0) : 0,
-                        postDownloadCommand: postDownloadCommandInput ? postDownloadCommandInput.value.trim() : '',
-                        globalHotkey: globalHotkeyInput ? globalHotkeyInput.value.trim() : ''
-                    })
-                });
-                const data = await res.json();
-                if (data.success) {
-                    playSound('success');
-                    saveDirBtn.textContent = '✓ Kaydedildi';
-                    saveDirBtn.style.background = 'var(--success)';
-                    saveDirBtn.style.color = '#fff';
-                    setTimeout(() => {
-                        saveDirBtn.style.display = 'none';
-                        saveDirBtn.textContent = 'Kaydet';
-                        saveDirBtn.style.background = '';
-                        saveDirBtn.style.color = '';
-                    }, 1500);
-                }
-            } catch (e) {
-                playSound('error');
-                console.error('Settings save error:', e);
-            } finally {
-                saveDirBtn.disabled = false;
-            }
-        });
-
-        [powerModeSelect, rateLimitInput, maxConcurrentInput, outputTemplateInput, historyRetentionInput, postDownloadCommandInput, globalHotkeyInput, smartRetryCheck, lowNoiseNotificationCheck, sleepAfterDownloadCheck, useBrowserCookiesCheck, cookiesBrowserSelect].forEach((el) => {
-            if (!el) return;
-            el.addEventListener('change', () => {
-                saveDirBtn.style.display = 'block';
-            });
-        });
-    }
-
-    async function refreshToolStatus() {
-        if (!toolStatus) return;
-        try {
-            const res = await fetch('/api/tools');
-            const data = await res.json();
-            const ffmpegReady = !!(data.ffmpeg && data.ffmpeg.available);
-            const ytDlpVersion = data.ytDlp && data.ytDlp.version ? data.ytDlp.version : 'bulunamadı';
-            toolStatus.textContent = [
-                `yt-dlp: ${ytDlpVersion}`,
-                ffmpegReady ? 'FFmpeg: hazır (yüksek kalite birleştirme açık)' : 'FFmpeg: yok (progressive mod)'
-            ].join(' • ');
-            if (installFfmpegBtn) installFfmpegBtn.hidden = ffmpegReady;
-            if (updateYtDlpBtn) updateYtDlpBtn.hidden = !(data.ytDlp && data.ytDlp.updatable);
-            if (appVersionEl && data.appVersion) appVersionEl.textContent = `v${data.appVersion}`;
-        } catch {
-            toolStatus.textContent = 'Araç durumu okunamadı';
-            if (installFfmpegBtn) installFfmpegBtn.hidden = true;
-            if (updateYtDlpBtn) updateYtDlpBtn.hidden = true;
-        }
-    }
-
-    if (installFfmpegBtn) {
-        installFfmpegBtn.addEventListener('click', async () => {
-            installFfmpegBtn.disabled = true;
-            if (toolStatus) toolStatus.textContent = 'FFmpeg indiriliyor ve kuruluyor...';
-            try {
-                const res = await fetch('/api/tools/install-ffmpeg', {
-                    method: 'POST',
-                    headers: apiClientHeaders
-                });
-                const data = await res.json().catch(() => ({}));
-                if (!res.ok || data.error) throw new Error(data.error || 'FFmpeg kurulumu basarisiz');
-                playSound('success');
-                await refreshToolStatus();
-            } catch (e) {
-                playSound('error');
-                if (toolStatus) toolStatus.textContent = `FFmpeg kurulumu basarisiz: ${e.message}`;
-            } finally {
-                installFfmpegBtn.disabled = false;
-            }
-        });
-    }
-
-    if (updateYtDlpBtn) {
-        updateYtDlpBtn.addEventListener('click', async () => {
-            updateYtDlpBtn.disabled = true;
-            if (toolStatus) toolStatus.textContent = 'yt-dlp indiriliyor ve güncelleniyor...';
-            try {
-                const res = await fetch('/api/tools/update-ytdlp', {
-                    method: 'POST',
-                    headers: apiClientHeaders
-                });
-                const data = await res.json().catch(() => ({}));
-                if (!res.ok || data.error) throw new Error(data.error || 'yt-dlp güncellemesi başarısız');
-                playSound('success');
-                await refreshToolStatus();
-                if (toolStatus) {
-                    toolStatus.textContent = data.updated
-                        ? `yt-dlp güncellendi: v${data.version}`
-                        : `yt-dlp zaten güncel: v${data.version}`;
-                }
-            } catch (e) {
-                playSound('error');
-                if (toolStatus) toolStatus.textContent = `yt-dlp güncellemesi başarısız: ${e.message}`;
-            } finally {
-                updateYtDlpBtn.disabled = false;
-            }
-        });
-    }
-
-    // ── Tool repair banner: missing yt-dlp / ffmpeg self-heal ────────────
-    let repairFailedIds = new Set();
-    let repairDismissed = false;
-
-    function bannerText(el, key, fallback) {
-        if (el) el.textContent = typeof t === 'function' ? t(key) : fallback;
-    }
-
-    function showRepairBanner(desc, titleKey = 'repair_title') {
-        if (!repairBanner) return;
-        if (repairDismissed) return;
-        bannerText(repairTitle, titleKey, 'İndirme araçları eksik');
-        bannerText(repairDesc, 'repair_desc', 'yt-dlp eksik olduğu için indirme başlatılamadı.');
-        if (desc && repairDesc) repairDesc.textContent = desc;
-        repairBanner.classList.remove('success');
-        repairBanner.hidden = false;
-    }
-
-    function hideRepairBanner() {
-        if (repairBanner) repairBanner.hidden = true;
-    }
-
-    if (repairDismissBtn) {
-        repairDismissBtn.addEventListener('click', () => {
-            repairDismissed = true;
-            hideRepairBanner();
-        });
-    }
-
-    async function runToolRepair(triggerButton = repairToolsBtn) {
-        const repairButtons = [repairToolsBtn, repairToolsSettingsBtn].filter(Boolean);
-        if (!triggerButton || repairButtons.some((btn) => btn.disabled)) return;
-
-        repairButtons.forEach((btn) => { btn.disabled = true; });
-        const wrenchIcon = triggerButton.querySelector('i');
-        if (wrenchIcon) wrenchIcon.classList.add('fa-spin');
-        if (toolStatus) toolStatus.textContent = 'Araçlar onarılıyor: yt-dlp kontrol ediliyor...';
-        bannerText(repairDesc, 'repair_running', 'Araçlar onarılıyor...');
-        repairBanner?.classList.remove('success');
-
-        try {
-            // 1) yt-dlp: indir / güncelle
-            const ytRes = await fetch('/api/tools/update-ytdlp', {
-                method: 'POST',
-                headers: apiClientHeaders
-            });
-            const ytData = await ytRes.json().catch(() => ({}));
-            if (!ytRes.ok || ytData.error) throw new Error(ytData.error || 'yt-dlp onarımı başarısız');
-
-            // 2) ffmpeg eksikse kur
-            if (toolStatus) toolStatus.textContent = 'FFmpeg kontrol ediliyor...';
-            let tools = null;
-            try {
-                tools = (await (await fetch('/api/tools')).json());
-                if (tools && !(tools.ffmpeg && tools.ffmpeg.available)) {
-                    const ffRes = await fetch('/api/tools/install-ffmpeg', {
-                        method: 'POST',
-                        headers: apiClientHeaders
-                    });
-                    const ffData = await ffRes.json().catch(() => ({}));
-                    if (!ffRes.ok || ffData.error) throw new Error(ffData.error || 'FFmpeg kurulumu başarısız');
-                }
-            } catch (e) {
-                // FFmpeg isteğe bağlıdır: yt-dlp çalışıyorsa fallback devrede.
-                if (String(e.message).includes('yt-dlp')) throw e;
-            }
-
-            // 3) doğrula
-            if (toolStatus) toolStatus.textContent = 'Araçlar doğrulanıyor...';
-            const verify = (await (await fetch('/api/tools')).json());
-            const fixed = verify && verify.ytDlp && verify.ytDlp.version;
-            if (!fixed) throw new Error('Onarım doğrulanamadı; Defender yt-dlp.exe dosyasını silmiş olabilir.');
-
-            // 4) araçlar geri geldi → başarısız indirmeleri otomatik yeniden dene
-            repairFailedIds.forEach((id) => {
-                const dl = activeDownloads[id];
-                if (dl && (dl.status === 'failed' || String(dl.status).startsWith('error:'))) {
-                    fetch('/api/action', {
-                        method: 'POST',
-                        headers: apiJsonHeaders,
-                        body: JSON.stringify({ id, action: 'resume' })
-                    }).catch(() => {});
-                }
-            });
-            repairFailedIds.clear();
-            repairDismissed = false;
-
-            bannerText(repairDesc, 'repair_done', 'Araçlar onarıldı — indirmeler yeniden deneniyor.');
-            repairBanner.classList.add('success');
-            playSound('success');
-            await refreshToolStatus();
-            setTimeout(hideRepairBanner, 4000);
-        } catch (e) {
-            playSound('error');
-            if (toolStatus) toolStatus.textContent = `Araçları onarma başarısız: ${e.message}`;
-            showRepairBanner(`${typeof t === 'function' ? t('repair_failed') : 'Onarım başarısız:'} ${e.message}`);
-        } finally {
-            if (wrenchIcon) wrenchIcon.classList.remove('fa-spin');
-            bannerText(repairTitle, 'repair_title', 'İndirme araçları eksik');
-            repairButtons.forEach((btn) => { btn.disabled = false; });
-        }
-    }
-
-    if (repairToolsBtn) repairToolsBtn.addEventListener('click', () => runToolRepair(repairToolsBtn));
-    if (repairToolsSettingsBtn) repairToolsSettingsBtn.addEventListener('click', () => runToolRepair(repairToolsSettingsBtn));
-
-    function markToolMissingFailure(dl) {        const detail = String(dl.errorDetail || dl.status || '').toLowerCase();
-        const isMissing = String(dl.status).startsWith('error:yt-dlp-not-found')
-            || (!String(dl.status || '').startsWith('error:') && detail.includes('yt-dlp') && (detail.includes('bulunamadi') || detail.includes('bulunamadı') || detail.includes('not') && detail.includes('found')));
-        if (!isMissing) return;
-        if (dl.id) repairFailedIds.add(dl.id);
-        showRepairBanner();
-    }
-
-    async function checkToolsOnStartup() {
-        try {
-            const res = await fetch('/api/tools');
-            const data = await res.json();
-            if (data && data.ytDlp && !data.ytDlp.version) showRepairBanner();
-            if (appVersionEl && data.appVersion) appVersionEl.textContent = `v${data.appVersion}`;
-        } catch {
-            /* server unavailable: status refresh handles it */
-        }
-    }
-    checkToolsOnStartup();
-
-    // ── Managed extension folder status (sideload auto-update) ──────────
-    let extensionLatestVersion = null;
-    let extensionInstalledVersion = null;
-
-    async function refreshExtensionStatus() {
-        try {
-            const res = await fetch('/api/extension/status', { headers: apiClientHeaders });
-            if (!res.ok) return;
-            const data = await res.json();
-            extensionLatestVersion = data.latestVersion || null;
-            extensionInstalledVersion = data.installedVersion || null;
-            if (extensionVersionBadge) {
-                extensionVersionBadge.textContent = extensionInstalledVersion ? `v${extensionInstalledVersion}` : 'v—';
-            }
-            const detected = document.body.dataset.unigetExtensionVersion || null;
-            const outdated = !!(extensionLatestVersion && (
-                (extensionInstalledVersion && extensionInstalledVersion !== extensionLatestVersion) ||
-                (detected && detected !== extensionLatestVersion)
-            ));
-            const key = !extensionInstalledVersion
-                ? 'extension_not_installed'
-                : (outdated ? 'extension_update_ready' : 'extension_up_to_date');
-            if (extensionStatusText) extensionStatusText.textContent = typeof t === 'function' ? t(key) : key;
-            if (extensionStatusBox) extensionStatusBox.classList.toggle('outdated', outdated);
-        } catch {
-            /* extension status is optional */
-        }
-    }
-
-    if (openExtensionFolderBtn) {
-        openExtensionFolderBtn.addEventListener('click', async () => {
-            try {
-                if (window.unigetAPI && typeof window.unigetAPI.openExtensionFolder === 'function') {
-                    await window.unigetAPI.openExtensionFolder();
-                } else {
-                    await fetch('/api/extension/open-folder', { method: 'POST', headers: apiClientHeaders });
-                }
-            } catch (e) { /* ignore */ }
-            refreshExtensionStatus();
-        });
-    }
-    refreshExtensionStatus();
-
-    // Update flow: use the packaged auto-updater when available (Electron),
-    // otherwise fall back to the public release check in the browser.
-    const updateBridge = window.unigetAPI && typeof window.unigetAPI.checkForUpdates === 'function'
-        ? window.unigetAPI
-        : null;
-
-    function friendlyUpdateError(message) {
-        const text = String(message || '').replace(/\s+/g, ' ').trim();
-        if (!text) return 'Bilinmeyen hata';
-        if (/latest\.yml/i.test(text) || /\b404\b/.test(text)) {
-            return 'Sunucuda güncelleme bilgisi (latest.yml) bulunamadı. Lütfen daha sonra tekrar deneyin veya yeni sürümü manuel yükleyin.';
-        }
-        return text.length > 220 ? `${text.slice(0, 220)}…` : text;
-    }
-
-    function renderUpdateState(state) {
-        if (!updateStatus || !state) return;
-        const version = state.latestVersion ? `v${state.latestVersion}` : '';
-        const messages = {
-            checking: 'Güncelleme kontrol ediliyor...',
-            available: version ? `Yeni sürüm bulundu: ${version} (indiriliyor...)` : 'Yeni sürüm bulundu, indiriliyor...',
-            downloading: `Güncelleme indiriliyor: %${state.percent || 0}`,
-            downloaded: version ? `Güncelleme hazır: ${version} - yeniden başlatıp kurun.` : 'Güncelleme hazır - yeniden başlatıp kurun.',
-            'up-to-date': version ? `Güncel sürümdesiniz: ${version}` : 'Güncel sürümdesiniz.',
-            disabled: 'Güncelleme yalnızca kurulu uygulamada kullanılabilir.',
-            error: `Güncelleme hatası: ${friendlyUpdateError(state.error)}`
-        };
-        if (messages[state.status]) updateStatus.textContent = messages[state.status];
-        if (installUpdateBtn) installUpdateBtn.hidden = state.status !== 'downloaded';
-    }
-
-    if (updateBridge) {
-        updateBridge.getUpdateStatus().then(renderUpdateState).catch(() => {});
-        updateBridge.onUpdateStatus(renderUpdateState);
-    }
-
-    if (checkUpdatesBtn) {
-        checkUpdatesBtn.addEventListener('click', async () => {
-            checkUpdatesBtn.disabled = true;
-            if (updateStatus) updateStatus.textContent = 'Güncelleme kontrol ediliyor...';
-            try {
-                if (updateBridge) {
-                    const state = await updateBridge.checkForUpdates();
-                    renderUpdateState(state || { status: 'checking' });
-                } else {
-                    const res = await fetch('/api/update-check', { headers: apiClientHeaders });
-                    const data = await res.json();
-                    if (!res.ok || data.error) throw new Error(data.error || 'Güncelleme kontrolü başarısız');
-                    if (data.hasUpdate) {
-                        if (updateStatus) updateStatus.textContent = `Yeni sürüm var: v${data.latestVersion}`;
-                        openExternalUrl(data.url);
-                    } else if (updateStatus) {
-                        updateStatus.textContent = `Güncel sürümdesiniz: v${data.currentVersion}`;
-                    }
-                }
-                playSound('success');
-            } catch (e) {
-                playSound('error');
-                if (updateStatus) updateStatus.textContent = `Güncelleme kontrolü başarısız: ${friendlyUpdateError(e.message)}`;
-            } finally {
-                checkUpdatesBtn.disabled = false;
-            }
-        });
-    }
-
-    if (installUpdateBtn) {
-        installUpdateBtn.addEventListener('click', async () => {
-            installUpdateBtn.disabled = true;
-            try {
-                if (!updateBridge) throw new Error('Kurulum yalnızca masaüstü uygulamada kullanılabilir');
-                const result = await updateBridge.installUpdate();
-                if (result && result.success === false) throw new Error(result.error || 'Kurulum başlatılamadı');
-            } catch (e) {
-                playSound('error');
-                if (updateStatus) updateStatus.textContent = `Kurulum başlatılamadı: ${friendlyUpdateError(e.message)}`;
-            } finally {
-                installUpdateBtn.disabled = false;
-            }
-        });
-    }
-
-    async function validateMediaBeforeDownload(url) {
-        const res = await fetch('/api/validate-media', {
+    async function api(path, body) {
+        const res = await fetch(path, body === undefined ? {} : {
             method: 'POST',
-            headers: apiJsonHeaders,
-            body: JSON.stringify({ url })
+            headers: { 'Content-Type': 'application/json', 'X-UniGet-Client': 'desktop' },
+            body: JSON.stringify(body)
         });
         const data = await res.json().catch(() => ({}));
-        if (!res.ok || data.error) {
-            throw new Error(data.error || 'Medya dogrulanamadi');
-        }
-        if (data.downloadable === false || data.mediaType === 'image') {
-            throw new Error('Bu baglanti video/ses gibi gorunmuyor. Foto veya desteklenmeyen medya olabilir.');
-        }
+        if (!res.ok || data.error) throw new Error(data.error || `HTTP ${res.status}`);
         return data;
     }
 
-    // Modal Controls
-    if (closeModal) {
-        closeModal.addEventListener('click', () => {
-            playSound('toggle');
-            if (infoModal) infoModal.style.display = 'none';
+    let toastTimer = null;
+    function toast(message) {
+        $('toast').textContent = message;
+        $('toast').hidden = false;
+        clearTimeout(toastTimer);
+        toastTimer = setTimeout(() => { $('toast').hidden = true; }, 2600);
+    }
+    const act = (promise, done) => promise.then(() => done && toast(done)).catch((e) => toast(e.message));
+
+    function openExternal(url) {
+        if (!bridge || !bridge.openExternal(url)) window.open(url, '_blank');
+    }
+
+    function parseUrls(text) {
+        return String(text || '').split(/\s+/).filter((part) => {
+            try { return /^https?:$/.test(new URL(part).protocol); } catch { return false; }
         });
     }
 
-    if (infoModal) {
-        infoModal.addEventListener('click', (e) => {
-            const btn = e.target.closest('button[data-sched]');
-            if (!btn) return;
-            const mins = Number(btn.getAttribute('data-sched')) || 0;
-            const inp = document.getElementById('modalScheduleAt');
-            if (!inp) return;
-            const d = new Date(Date.now() + mins * 60 * 1000);
-            const pad = (n) => String(n).padStart(2, '0');
-            inp.value = `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
-        });
-    }
-
-    // Details Modal
-    const detailsModal = document.getElementById('detailsModal');
-    const closeDetails = document.querySelector('.close-details');
-    if (closeDetails) {
-        closeDetails.addEventListener('click', () => {
-            playSound('toggle');
-            if (detailsModal) detailsModal.style.display = 'none';
-            activeDetailsId = null;
-        });
-    }
-    if (openSettingsBtn && settingsModal) {
-        openSettingsBtn.addEventListener('click', () => {
-            playSound('open');
-            settingsModal.style.display = 'flex';
-        });
-    }
-    if (closeSettings && settingsModal) {
-        closeSettings.addEventListener('click', () => {
-            playSound('toggle');
-            settingsModal.style.display = 'none';
-        });
-    }
-
-    // Settings categories
-    const settingsTabs = Array.from(document.querySelectorAll('.settings-tab'));
-    const settingsPanels = Array.from(document.querySelectorAll('.settings-panel'));
-    const settingsBody = document.querySelector('.settings-body');
-    function activateSettingsTab(name) {
-        settingsTabs.forEach((tab) => {
-            const active = tab.dataset.settingsTab === name;
-            tab.classList.toggle('active', active);
-            tab.setAttribute('aria-selected', active ? 'true' : 'false');
-        });
-        settingsPanels.forEach((panel) => {
-            const active = panel.dataset.settingsPanel === name;
-            panel.classList.toggle('active', active);
-            panel.hidden = !active;
-        });
-        if (settingsBody) settingsBody.scrollTop = 0;
-    }
-    settingsTabs.forEach((tab) => {
-        tab.addEventListener('click', () => {
-            playSound('toggle');
-            activateSettingsTab(tab.dataset.settingsTab);
-        });
-    });
-    if (settingsTabs.length) activateSettingsTab(settingsTabs[0].dataset.settingsTab);
-
-    // Lock page scroll and stop scroll chaining while any modal is visible.
-    const modalNodes = Array.from(document.querySelectorAll('.modal'));
-    function syncModalScrollLock() {
-        const anyVisible = modalNodes.some((modal) => getComputedStyle(modal).display !== 'none');
-        document.body.classList.toggle('modal-open', anyVisible);
-    }
-    const modalObserver = new MutationObserver(syncModalScrollLock);
-    modalNodes.forEach((modal) => modalObserver.observe(modal, { attributes: true, attributeFilter: ['style', 'class'] }));
-    syncModalScrollLock();
-
-    if (openSetupBtn && setupModal) {
-        openSetupBtn.addEventListener('click', () => {
-            playSound('open');
-            setupModal.style.display = 'flex';
-            refreshExtensionStatus();
-        });
-    }
-    if (closeSetup && setupModal) {
-        closeSetup.addEventListener('click', () => {
-            playSound('toggle');
-            setupModal.style.display = 'none';
-        });
-    }
-    if (closeSetupBtn && setupModal) {
-        closeSetupBtn.addEventListener('click', () => {
-            playSound('toggle');
-            setupModal.style.display = 'none';
-        });
-    }
-
-    window.addEventListener('click', (e) => {
-        if (e.target == detailsModal) {
-            detailsModal.style.display = 'none';
-            activeDetailsId = null;
-        }
-        if (e.target == infoModal) {
-            infoModal.style.display = 'none';
-        }
-        if (e.target == settingsModal) {
-            settingsModal.style.display = 'none';
-        }
-        if (e.target == setupModal) {
-            setupModal.style.display = 'none';
-        }
-    });
-
-    // Download list search filter
-    const filterInput = document.getElementById('filterInput');
-    if (filterInput) {
-        let filterTimer = null;
-        filterInput.addEventListener('input', () => {
-            clearTimeout(filterTimer);
-            filterTimer = setTimeout(() => {
-                searchQuery = filterInput.value.trim().toLowerCase();
-                renderList();
-            }, 120);
-        });
-    }
-
-    navItems.forEach(item => {
-        item.addEventListener('click', () => {
-            currentView = item.getAttribute('data-view');
-            // Sidebar navigation mirrors the same view state
-            navItems.forEach(nav => nav.classList.toggle('active', nav.getAttribute('data-view') === currentView));
-            updateLibraryViewLabel();
-            renderList();
-        });
-    });
-
-    if (sidebarCollapseBtn) {
-        sidebarCollapseBtn.addEventListener('click', () => {
-            const collapsed = appContainer?.getAttribute('data-sidebar') === 'collapsed';
-            localStorage.setItem('uniget_sidebar_collapsed', !collapsed ? '1' : '0');
-            applySidebarState(!collapsed);
-        });
-    }
-
-    if (newDownloadBtn) {
-        newDownloadBtn.addEventListener('click', () => {
-            playSound('open');
-            openAddModal();
-        });
-    }
-
-    // Global Actions
-    if (openFolderGlobal) {
-        openFolderGlobal.addEventListener('click', () => {
-            fetch('/api/open-folder', { method: 'POST', headers: apiClientHeaders }).catch(e => console.error(e));
-        });
-    }
-
-    if (clearCompletedBtn) {
-        clearCompletedBtn.addEventListener('click', () => {
-            fetch('/api/clear-completed', { method: 'POST', headers: apiClientHeaders }).catch(e => console.error(e));
-        });
-    }
-
-    if (globalHotkeyInput) {
-        globalHotkeyInput.addEventListener('change', async () => {
-            const hk = globalHotkeyInput.value.trim();
-            if (!hk) return;
-            try {
-                if (window.unigetAPI && window.unigetAPI.setHotkey) {
-                    await window.unigetAPI.setHotkey(hk);
-                }
-            } catch (e) {}
-        });
-    }
-
-    const exportListBtn = document.getElementById('exportListBtn');
-    if (exportListBtn) {
-        exportListBtn.addEventListener('click', () => {
-            try {
-                const data = JSON.stringify(activeDownloads, null, 2);
-                const blob = new Blob([data], { type: 'application/json' });
-                const url = URL.createObjectURL(blob);
-                const a = document.createElement('a');
-                a.href = url;
-                a.download = `uniget-downloads-${Date.now()}.json`;
-                document.body.appendChild(a);
-                a.click();
-                a.remove();
-                URL.revokeObjectURL(url);
-                playSound('success');
-            } catch (e) {
-                playSound('error');
-            }
-        });
-    }
-
-    // Event Delegation for action buttons to avoid performance issues
-    if (downloadList) {
-        downloadList.addEventListener('click', async (e) => {
-            const btn = e.target.closest('.btn-icon');
-            if (!btn) return;
-            const card = e.target.closest('.download-card');
-            if (!card) return;
-            const dlId = card.id.replace('dl-', '');
-
-            if (btn.classList.contains('pause-btn')) {
-                playSound('toggle');
-                fetch('/api/action', { method: 'POST', headers: apiJsonHeaders, body: JSON.stringify({id: dlId, action: 'pause'}) });
-            } else if (btn.classList.contains('resume-btn')) {
-                playSound('start');
-                fetch('/api/action', { method: 'POST', headers: apiJsonHeaders, body: JSON.stringify({id: dlId, action: 'resume'}) });
-            } else if (btn.classList.contains('cancel-btn')) {
-                playSound('toggle');
-                fetch('/api/action', { method: 'POST', headers: apiJsonHeaders, body: JSON.stringify({id: dlId, action: 'cancel'}) });
-            } else if (btn.classList.contains('details-btn')) {
-                playSound('open');
-                activeDetailsId = dlId;
-                if (detailsModal) detailsModal.style.display = 'block';
-                if (activeDownloads[dlId]) updateDetailsModal(activeDownloads[dlId]);
-            } else if (btn.classList.contains('play-file-btn')) {
-                playSound('open');
-                fetch('/api/open-file', {
-                    method: 'POST',
-                    headers: apiJsonHeaders,
-                    body: JSON.stringify({ id: dlId })
-                }).catch(e => console.error(e));
-            } else if (btn.classList.contains('reveal-btn')) {
-                playSound('open');
-                fetch('/api/reveal-file', {
-                    method: 'POST',
-                    headers: apiJsonHeaders,
-                    body: JSON.stringify({ id: dlId })
-                }).catch(e => console.error(e));
-            } else if (btn.classList.contains('open-btn')) {
-                fetch('/api/open-folder', { method: 'POST', headers: apiClientHeaders });
-            } else if (btn.classList.contains('copy-error-btn')) {
-                const dl = activeDownloads[dlId];
-                const ok = await copyText(dl ? `${dl.title || 'Download'}\n${dl.url || ''}\n${dl.errorDetail || dl.status || ''}` : '');
-                playSound(ok ? 'success' : 'error');
-            } else if (btn.classList.contains('copy-link-btn')) {
-                const dl = activeDownloads[dlId];
-                const ok = await copyText(dl ? dl.url : '');
-                playSound(ok ? 'success' : 'error');
-            }
-        });
-    }
-
-    // Network request deduplication cache
-    let isFetchingInfo = false;
-
-    // URL validation helper
-    function isValidUrl(str) {
-        try { new URL(str); return true; } catch { return false; }
-    }
-
-    // Add dialog
-    function openAddModal(prefill) {
-        if (!addModal) return;
-        addModal.style.display = 'flex';
-        if (addUrlInput) {
-            addUrlInput.value = prefill || '';
-            addUrlInput.focus();
-            addUrlInput.select();
-        }
-    }
-
-    function closeAddModal() {
-        if (!addModal) return;
-        addModal.style.display = 'none';
-    }
-
-    function setAddBusy(busy) {
-        if (!addSubmitBtn) return;
-        addSubmitBtn.disabled = busy;
-        addSubmitBtn.innerHTML = busy ? '<i class="fas fa-spinner fa-spin"></i>' : 'Devam';
-    }
-
-    async function beginDownloadFromUrl(rawUrl) {
-        const urls = String(rawUrl || '').split(/\r?\n/).map((s) => s.trim()).filter(Boolean);
-        if (!urls.length || isFetchingInfo) return;
-
-        if (!isValidUrl(urls[0])) {
-            playSound('error');
-            alert('Geçerli bir bağlantı girin.');
-            return;
-        }
-
-        isFetchingInfo = true;
-        setAddBusy(true);
-        try {
-            if (urls.length > 1) {
-                for (const u of urls) {
-                    try {
-                        const res = await fetch('/api/info', { method: 'POST', headers: apiJsonHeaders, body: JSON.stringify({ url: u }) });
-                        const info = await res.json();
-                        if (info.error || info.downloadable === false || info.mediaType === 'image') continue;
-                        const q = localStorage.getItem('uniget_last_quality') || 'best';
-                        const battery = navigator.getBattery ? await navigator.getBattery().catch(() => null) : null;
-                        const isOnBattery = battery ? !battery.charging : false;
-                        const dr = await fetch('/api/download', { method: 'POST', headers: apiJsonHeaders, body: JSON.stringify({ url: info.url, title: info.title, thumbnail: info.thumbnail || null, quality: q, isPlaylist: false, autoOpen: false, startTime: null, endTime: null, isOnBattery, profile: 'custom' }) });
-                        const dd = await dr.json();
-                        if (dd && dd.id) mergeDownload(dd.download || { ...dd, title: info.title, url: info.url });
-                    } catch (e) {}
-                }
-                closeAddModal();
-                playSound('success');
-                return;
-            }
-
-            const url = urls[0];
-            const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 15000);
-
-            const res = await fetch('/api/info', {
-                method: 'POST',
-                headers: apiJsonHeaders,
-                body: JSON.stringify({ url }),
-                signal: controller.signal
-            });
-            clearTimeout(timeoutId);
-
-            const info = await res.json();
-            if (info.error) throw new Error(info.error);
-            if (info.downloadable === false || info.mediaType === 'image') {
-                throw new Error('Bu bağlantı video/ses gibi görünmüyor.');
-            }
-
-            const quickMode = localStorage.getItem('uniget_quick_mode') === 'true';
-            if (quickMode) {
-                const selectedQuality = localStorage.getItem('uniget_last_quality') || 'best';
-                const battery = navigator.getBattery ? await navigator.getBattery().catch(() => null) : null;
-                const isOnBattery = battery ? !battery.charging : false;
-
-                const downloadRes = await fetch('/api/download', {
-                    method: 'POST',
-                    headers: apiJsonHeaders,
-                    body: JSON.stringify({
-                        url: info.url,
-                        title: info.title,
-                        quality: selectedQuality,
-                        isPlaylist: addPlaylistCheck ? addPlaylistCheck.checked : false,
-                        autoOpen: localStorage.getItem('uniget_auto_open') === 'true',
-                        startTime: null,
-                        endTime: null,
-                        isOnBattery,
-                        profile: 'custom'
-                    })
-                });
-                const downloadData = await downloadRes.json();
-                if (!downloadRes.ok || downloadData.error) throw new Error(downloadData.error || 'Download could not be started');
-                mergeDownload(downloadData.download || { ...downloadData, title: info.title, url: info.url });
-                playSound('start');
-                closeAddModal();
-            } else {
-                currentVideoInfo = { ...info, url };
-                if (modalPlaylistCheck && addPlaylistCheck) modalPlaylistCheck.checked = addPlaylistCheck.checked;
-                playSound('open');
-                closeAddModal();
-                showModal(info);
-            }
-        } catch (e) {
-            playSound('error');
-            const errMsg = e.name === 'AbortError' ? 'İstek zaman aşımına uğradı.' : e.message;
-            alert((typeof t === 'function' ? t('error') : 'Hata') + ': ' + errMsg);
-        } finally {
-            isFetchingInfo = false;
-            setAddBusy(false);
-        }
-    }
-
-    if (addForm) {
-        addForm.addEventListener('submit', (e) => {
-            e.preventDefault();
-            const raw = addUrlInput ? addUrlInput.value.trim() : '';
-            if (!raw) {
-                if (addUrlInput) addUrlInput.focus();
-                return;
-            }
-            beginDownloadFromUrl(raw);
-        });
-    }
-
-    document.querySelectorAll('.close-add').forEach((btn) => {
-        btn.addEventListener('click', closeAddModal);
-    });
-
-    if (addModal) {
-        addModal.addEventListener('click', (e) => {
-            if (e.target === addModal) closeAddModal();
-        });
-    }
-
-    // Confirm Download in Modal
-    if (confirmDownload) {
-        confirmDownload.addEventListener('click', async () => {
-            if (!currentVideoInfo) return;
-
-            try {
-                const battery = (navigator.getBattery ? await navigator.getBattery().catch(() => null) : null);
-                const isOnBattery = battery ? !battery.charging : false;
-                const selectedProfile = profileOption ? profileOption.value : 'custom';
-                let selectedQuality = qualityOption ? qualityOption.value : 'best';
-                if (selectedProfile === 'fast_720') selectedQuality = '720';
-                if (selectedProfile === 'archive_1080') selectedQuality = '1080';
-                if (selectedProfile === 'podcast_audio') selectedQuality = 'audio';
-
-                const downloadRes = await fetch('/api/download', {
-                    method: 'POST',
-                    headers: apiJsonHeaders,
-                    body: JSON.stringify({ 
-                        url: currentVideoInfo.url,
-                        title: currentVideoInfo.title,
-                        thumbnail: currentVideoInfo.thumbnail || null,
-                        quality: selectedQuality,
-                        isPlaylist: modalPlaylistCheck ? modalPlaylistCheck.checked : false,
-                        autoOpen: modalAutoOpenCheck ? modalAutoOpenCheck.checked : true,
-                        subtitles: (document.getElementById('modalSubtitlesCheck') || {}).checked === true,
-                        subtitleLangs: (document.getElementById('modalSubtitleLang') || {}).value || '',
-                        scheduleAt: (document.getElementById('modalScheduleAt') || {}).value || null,
-                        subtitleFormat: (document.getElementById('modalSubtitleFormat') || {}).value || 'best',
-                        startTime: document.getElementById('modalStartTime') ? document.getElementById('modalStartTime').value.trim() : null,
-                        endTime: document.getElementById('modalEndTime') ? document.getElementById('modalEndTime').value.trim() : null,
-                        isOnBattery,
-                        profile: selectedProfile
-                    })
-                });
-                const downloadData = await downloadRes.json();
-                if (!downloadRes.ok || downloadData.error) throw new Error(downloadData.error || 'Download could not be started');
-                mergeDownload(downloadData.download || { ...downloadData, title: currentVideoInfo.title, url: currentVideoInfo.url });
-                
-                if (qualityOption) localStorage.setItem('uniget_last_quality', selectedQuality);
-                if (modalAutoOpenCheck) localStorage.setItem('uniget_auto_open', modalAutoOpenCheck.checked);
-                
-                playSound('start');
-                if (infoModal) infoModal.style.display = 'none';
-            } catch(e) {
-                playSound('error');
-                console.error('Download Trigger Error:', e);
-            }
-        });
-    }
-
-    // Socket.IO Events
-    if (socket) {
-        console.log('Socket initialized.');
-        socket.on('connect', refreshDownloads);
-        socket.on('connect_error', refreshDownloads);
-        socket.on('initial-state', (data) => {
-            activeDownloads = data;
-            renderList();
-        });
-
-        socket.on('download-cancelled', (data) => {
-            delete activeDownloads[data.id];
-            refreshLibraryMeta();
-            const card = document.getElementById(`dl-${data.id}`);
-            if (card) {
-                card.style.opacity = '0';
-                setTimeout(() => {
-                    card.remove();
-                    if (downloadList && !downloadList.querySelector('.download-card')) {
-                        downloadList.innerHTML = `<div class="empty-state"><i class="fas fa-cloud-download-alt"></i><p>${typeof t === 'function' ? t(emptyStateKey()) : 'No downloads yet.'}</p></div>`;
-                    }
-                }, 200);
-            }
-            if (activeDetailsId === data.id) {
-                if (detailsModal) detailsModal.style.display = 'none';
-                activeDetailsId = null;
-            }
-        });
-
-        socket.on('progress', (data) => {
-            mergeDownload(data);
-            const dl = activeDownloads[data.id];
-            if (!dl) return;
-
-            if (activeDetailsId === dl.id && detailsModal && detailsModal.style.display !== 'none') {
-                if (!dl.speedHistory) dl.speedHistory = [];
-                let val = 0;
-                if (data.speed && typeof data.speed === 'string') {
-                    val = parseFloat(data.speed) || 0;
-                    if (data.speed.includes('MiB/s')) val *= 1024;
-                    if (data.speed.includes('GiB/s')) val *= 1024 * 1024;
-                }
-                dl.speedHistory.push(val);
-                if (dl.speedHistory.length > 40) dl.speedHistory.shift();
-                updateDetailsModal(dl);
-            }
-            maybeNotify(dl);
-        });
-    }
-
-    refreshDownloads();
-    // Live updates come over the socket; this is only a slow safety net.
-    setInterval(refreshDownloads, 15000);
-
-    function maybeNotify(dl) {
-        const notificationsEnabled = lowNoiseNotificationCheck ? lowNoiseNotificationCheck.checked : true;
-        if (!notificationsEnabled) return;
+    // ── Kayıtların okunur hâli ────────────────────────────────────
+    function kindOf(dl) {
         const status = String(dl.status || '');
-        if (!['completed', 'failed'].includes(status) && !status.startsWith('error:')) return;
-        const cacheKey = `${dl.id}:${status}`;
-        if (lastNotifyById[cacheKey]) return;
-        // Prevent unbounded growth over long sessions.
-        const keys = Object.keys(lastNotifyById);
-        if (keys.length > 200) delete lastNotifyById[keys[0]];
-        lastNotifyById[cacheKey] = true;
-        playSound(status === 'completed' ? 'success' : 'error');
-        if ('Notification' in window) {
-            const notifTitle = status === 'completed' ? `UniGet - ${typeof t === 'function' ? t('completed_status') : 'Completed'}` : `UniGet - ${typeof t === 'function' ? t('error') : 'Error'}`;
-            const showNotif = () => {
-                const n = new Notification(notifTitle, { body: dl.title || 'Download task', silent: false });
-                // Click brings app to front
-                n.onclick = () => {
-                    try { if (window.unigetAPI) window.unigetAPI.focusWindow(); } catch(e) {}
-                    window.focus();
-                    n.close();
-                };
-            };
-            if (Notification.permission === 'granted') {
-                showNotif();
-                return;
-            }
-            if (Notification.permission !== 'denied') {
-                Notification.requestPermission().then((perm) => {
-                    if (perm === 'granted') showNotif();
-                }).catch(() => {});
-            }
-        }
+        if (status === 'completed' || status === 'paused' || status === 'scheduled' || status === 'reading' || status === 'queued') return status;
+        if (status === 'failed' || status.startsWith('error:')) return 'error';
+        return 'active';
     }
 
-    function showModal(info) {
-        if (!infoModal) return;
-        const thumb = document.getElementById('modalThumbnail');
-        const title = document.getElementById('modalTitle');
-        const uploader = document.getElementById('modalUploader');
-        const duration = document.getElementById('modalDuration');
-        
-        if (thumb) thumb.src = info.thumbnail || 'icon.png';
-        if (title) title.innerText = info.title;
-        if (uploader) uploader.innerText = info.uploader || (typeof t === 'function' ? t('loading') : 'Loading...');
-        if (duration) duration.innerText = (typeof t === 'function' ? t('duration') : 'Duration') + ': ' + (info.duration || '--:--');
-        
-        const lastQual = localStorage.getItem('uniget_last_quality');
-        if (lastQual && qualityOption) qualityOption.value = lastQual;
-        
-        const autoOpen = localStorage.getItem('uniget_auto_open') === 'true';
-        if (modalAutoOpenCheck) modalAutoOpenCheck.checked = autoOpen;
-
-        // Clear trim inputs
-        const startInp = document.getElementById('modalStartTime');
-        const endInp = document.getElementById('modalEndTime');
-        if (startInp) startInp.value = '';
-        if (endInp) endInp.value = '';
-
-        infoModal.style.display = 'block';
+    // Dosya adından gelen başlıklar kimlik eki ve tam genişlikte noktalama taşır.
+    function nameOf(dl) {
+        if (dl.status === 'reading') return { title: t('reading'), who: '' };
+        const clean = String(dl.title || '')
+            .replace(/\s*\[[^\]\s]{6,}\]\s*$/, '')
+            .replace(/：/g, ':').replace(/⧸/g, '/').replace(/？/g, '?').replace(/｜/g, '|').replace(/＂/g, '"')
+            .trim();
+        const split = clean.match(/^([^-\n]{2,42}?)\s+-\s+(.+)$/);
+        const who = split ? split[1].trim() : '';
+        const title = split ? split[2].trim() : clean;
+        if (!title || title === 'processed' || /^https?:\/\/\S*$/.test(title)) {
+            return { title: who ? fill('clip_of', { who }) : t('untitled'), who: '' };
+        }
+        return { title, who };
     }
 
-    function renderList() {
-        if (!downloadList) return;
-        let dlArray = Object.values(activeDownloads).reverse();
-
-        dlArray = dlArray.filter(downloadMatchesCurrentView);
-
-        refreshLibraryMeta();
-
-        if (dlArray.length === 0) {
-            if (!downloadList.querySelector('.empty-state')) {
-                downloadList.innerHTML = `
-                    <div class="empty-state">
-                        <i class="fas fa-cloud-download-alt"></i>
-                        <p>${typeof t === 'function' ? t(emptyStateKey()) : 'No downloads yet.'}</p>
-                    </div>
-                `;
-            }
-            return;
-        }
-
-        const emptyState = downloadList.querySelector('.empty-state');
-        if (emptyState) emptyState.remove();
-
-        // Keyed reconcile: keep existing card nodes, only create/remove what
-        // really changed. This avoids the 5s poll tearing down the whole list
-        // (scroll position, hover state and thumbnails stay intact).
-        const wanted = new Set(dlArray.map((dl) => `dl-${dl.id}`));
-        for (const card of Array.from(downloadList.children)) {
-            if (!wanted.has(card.id)) card.remove();
-        }
-
-        let ref = downloadList.firstElementChild;
-        for (const dl of dlArray) {
-            const cardId = `dl-${dl.id}`;
-            let card = document.getElementById(cardId);
-            if (!card) {
-                card = createCard(dl);
-            } else {
-                updateCard(dl, card);
-            }
-            if (card !== ref) {
-                downloadList.insertBefore(card, ref);
-            } else {
-                ref = ref.nextElementSibling;
-            }
-        }
-    }
-
-    function downloadMatchesCurrentView(dl) {
-        if (searchQuery) {
-            const haystack = `${dl?.title || ''} ${dl?.url || ''}`.toLowerCase();
-            if (!haystack.includes(searchQuery)) return false;
-        }
-        const status = String(dl?.status || '');
-        if (currentView === 'all') return true;
-        if (currentView === 'completed') return status === 'completed';
-        if (currentView === 'downloading') {
-            return status !== 'completed' && !status.startsWith('error:') && status !== 'failed';
-        }
-        return true;
-    }
-
-    function refreshLibraryMeta() {
-        const downloads = Object.values(activeDownloads);
-        const total = downloads.length;
-        let completed = 0;
-        let downloading = 0;
-        let visible = 0;
-        for (const dl of downloads) {
-            const status = String(dl?.status || '');
-            const isCompleted = status === 'completed';
-            const isFailed = status === 'failed' || status.startsWith('error:');
-            if (isCompleted) completed++;
-            else if (!isFailed) downloading++;
-            if (downloadMatchesCurrentView(dl)) visible++;
-        }
-        const setText = (el, value) => {
-            if (el && el.textContent !== String(value)) el.textContent = value;
-        };
-        setText(countAllEl, total);
-        setText(countDownloadingEl, downloading);
-        setText(countCompletedEl, completed);
-        if (librarySummaryEl) {
-            const unit = typeof t === 'function' ? t('videos') : 'videos';
-            setText(librarySummaryEl, searchQuery ? `${visible} / ${total} ${unit}` : `${visible} ${unit}`);
-        }
-    }
-
-    function emptyStateKey() {
-        if (searchQuery) return 'no_results';
-        if (currentView === 'completed') return 'no_completed';
-        if (currentView === 'downloading') return 'no_active';
-        return 'no_downloads';
-    }
-
-    function updateLibraryViewLabel() {
-        if (!libraryViewLabelEl) return;
-        const key = currentView === 'all' ? 'downloads_title' : currentView;
-        libraryViewLabelEl.textContent = typeof t === 'function' ? t(key) : 'Downloads';
-    }
-
-    function applySidebarState(collapsed) {
-        if (appContainer) appContainer.setAttribute('data-sidebar', collapsed ? 'collapsed' : 'expanded');
-        if (sidebarCollapseBtn) {
-            sidebarCollapseBtn.setAttribute('aria-expanded', String(!collapsed));
-            sidebarCollapseBtn.title = typeof t === 'function'
-                ? t(collapsed ? 'sidebar_expand' : 'sidebar_collapse')
-                : (collapsed ? 'Expand the sidebar' : 'Collapse the sidebar');
-        }
-    }
-
-    window.refreshSidebarMeta = () => {
-        updateLibraryViewLabel();
-        applySidebarState(appContainer?.getAttribute('data-sidebar') === 'collapsed');
-    };
-    applySidebarState(localStorage.getItem('uniget_sidebar_collapsed') === '1');
-    refreshSidebarMeta();
-
-    function formatFileSize(bytes) {
-        const value = Number(bytes);
-        if (!Number.isFinite(value) || value <= 0) return '';
-        const units = ['B', 'KB', 'MB', 'GB', 'TB'];
-        let size = value;
-        let unit = 0;
-        while (size >= 1024 && unit < units.length - 1) {
-            size /= 1024;
-            unit += 1;
-        }
-        return `${size >= 100 || unit === 0 ? Math.round(size) : size.toFixed(1)} ${units[unit]}`;
-    }
-
-    function updateCard(dl, cardEl) {
-        let card = cardEl || document.getElementById(`dl-${dl.id}`);
-        if (!card) {
-            const emptyState = downloadList.querySelector('.empty-state');
-            if (emptyState) emptyState.remove();
-            card = createCard(dl);
-            downloadList.prepend(card);
-            return;
-        }
-
-        const progressBar = card.querySelector('.progress-bar');
-        const meta = card.querySelector('.card-meta');
-        const icon = card.querySelector('.card-icon i');
-        const actions = card.querySelector('.card-actions');
-
-        if (progressBar) progressBar.style.width = `${dl.progress || 0}%`;
-        const rawStatus = dl.status || '';
-        let statusText;
-        if (rawStatus === 'completed') {
-            statusText = typeof t === 'function' ? t('completed_status') : 'Completed';
-        } else if (rawStatus === 'paused') {
-            statusText = typeof t === 'function' ? t('paused_status') : 'Paused';
-        } else if (rawStatus === 'scheduled') {
-            statusText = 'Zamanlandi';
-        } else if (rawStatus === 'failed') {
-            statusText = dl.errorDetail || (typeof t === 'function' ? t('error') : 'Error');
-            markToolMissingFailure(dl);
-        } else if (rawStatus.startsWith('error:')) {
-            statusText = (dl.errorDetail || rawStatus.replace('error:', '')).substring(0, 120);
-            markToolMissingFailure(dl);
-        } else {
-            statusText = rawStatus.substring(0, 80);
-        }
-        // Sanitize for safe innerHTML insertion
-        const safeStatus = statusText.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-
-        if (meta) {
-            const doneSize = rawStatus === 'completed' && dl.fileSize ? formatFileSize(dl.fileSize) : '';
-            const metaHtml = rawStatus === 'completed'
-                ? `
-                    <span>${dl.progress || 100}%</span>
-                    ${doneSize ? `<span>${doneSize}</span>` : ''}
-                    <span class="status-badge" style="text-transform: capitalize;">${safeStatus}</span>
-                `
-                : `
-                    <span>${dl.progress || 0}%</span>
-                    <span>${dl.speed || '--'}</span>
-                    <span>${dl.eta || '--:--'}</span>
-                    <span class="status-badge" style="text-transform: capitalize;">${safeStatus}</span>
-                `;
-            if (meta._html !== metaHtml) {
-                meta.innerHTML = metaHtml;
-                meta._html = metaHtml;
-            }
-        }
-
-        card.classList.remove('completed', 'failed', 'paused', 'downloading');
-        if (icon) {
-            if (rawStatus === 'completed') {
-                icon.className = 'fas fa-check';
-                card.classList.add('completed');
-            } else if (rawStatus.startsWith('error:') || rawStatus === 'failed') {
-                icon.className = 'fas fa-exclamation-triangle';
-                card.classList.add('failed');
-            } else if (rawStatus === 'paused') {
-                icon.className = 'fas fa-pause';
-                card.classList.add('paused');
-            } else {
-                icon.className = 'fas fa-arrow-down';
-                card.classList.add('downloading');
-            }
-        }
-
-        if (actions) {
-            const isDownloading = ['downloading', 'starting', 'queued'].includes(rawStatus);
-            const isPausedOrFailed = ['paused', 'failed'].includes(rawStatus) || rawStatus.startsWith('error:');
-            
-            let actionButtons = '';
-            if (isDownloading) {
-                actionButtons += `<button class="btn-icon pause-btn" title="${typeof t === 'function' ? t('pause') : 'Pause'}"><i class="fas fa-pause"></i></button>`;
-                actionButtons += `<button class="btn-icon cancel-btn" title="${typeof t === 'function' ? t('cancel') : 'Cancel'}" style="color:var(--danger)"><i class="fas fa-times"></i></button>`;
-            } else if (isPausedOrFailed) {
-                actionButtons += `<button class="btn-icon resume-btn" title="${typeof t === 'function' ? t('resume') : 'Resume'}"><i class="fas fa-play"></i></button>`;
-                actionButtons += `<button class="btn-icon copy-error-btn" title="Hata detayini kopyala"><i class="fas fa-copy"></i></button>`;
-                actionButtons += `<button class="btn-icon cancel-btn" title="${typeof t === 'function' ? t('cancel') : 'Cancel'}" style="color:var(--danger)"><i class="fas fa-times"></i></button>`;
-            }
-            if (rawStatus === 'completed' && dl.filePath) {
-                actionButtons += `<button class="btn-icon play-file-btn" title="Videoyu Aç"><i class="fas fa-play-circle"></i></button>`;
-                actionButtons += `<button class="btn-icon reveal-btn" title="Konumda Göster"><i class="fas fa-map-marker-alt"></i></button>`;
-            }
-            if (dl.url) {
-                actionButtons += `<button class="btn-icon copy-link-btn" title="${typeof t === 'function' ? t('copy_link') : 'Copy link'}"><i class="fas fa-link"></i></button>`;
-            }
-            actionButtons += `<button class="btn-icon details-btn" title="${typeof t === 'function' ? t('details_btn') : 'Details'}"><i class="fas fa-chart-line"></i></button>`;
-            actionButtons += `<button class="btn-icon open-btn" title="${typeof t === 'function' ? t('open_folder') : 'Open'}"><i class="fas fa-folder-open"></i></button>`;
-            
-            if (actions.innerHTML !== actionButtons) {
-                actions.innerHTML = actionButtons;
-            }
-        }
-    }
-
-    function updateDetailsModal(dl) {
-        const title = document.getElementById('detailsTitle');
-        const speed = document.getElementById('detailsSpeed');
-        const eta = document.getElementById('detailsEta');
-        const prog = document.getElementById('detailsProg');
-        
-        if (title) title.innerText = dl.title;
-        if (speed) speed.innerText = dl.speed || '--';
-        if (eta) eta.innerText = dl.eta || '--:--';
-        if (prog) prog.innerText = `%${dl.progress || 0}`;
-        
-        if (detailsModal && detailsModal.style.display !== 'none') drawChart(dl);
-    }
-
-    let chartCtx = null;
-    let chartCanvas = null;
-
-    function drawChart(dl) {
-        if (!chartCanvas) {
-            chartCanvas = document.getElementById('speedChart');
-            if (!chartCanvas) return;
-            chartCtx = chartCanvas.getContext('2d', { alpha: false });
-        }
-        
-        if (chartCanvas.width !== chartCanvas.clientWidth) chartCanvas.width = chartCanvas.clientWidth;
-        if (chartCanvas.height !== chartCanvas.clientHeight) chartCanvas.height = chartCanvas.clientHeight;
-        
-        const w = chartCanvas.width;
-        const h = chartCanvas.height;
-        
-        const bgCol = getComputedStyle(document.documentElement).getPropertyValue('--sidebar-bg').trim() || '#f4f4f5';
-        chartCtx.fillStyle = bgCol;
-        chartCtx.fillRect(0, 0, w, h);
-        
-        const history = dl.speedHistory || [];
-        if (history.length < 2) return;
-
-        const maxSpeed = Math.max(...history, 100);
-        chartCtx.beginPath();
-        chartCtx.strokeStyle = getComputedStyle(document.documentElement).getPropertyValue('--accent').trim() || '#7057ee';
-        chartCtx.lineWidth = 2;
-        chartCtx.lineJoin = 'round';
-        const step = w / 70; 
-        for (let i = 0; i < history.length; i++) {
-            const x = i * step;
-            const y = h - (history[i] / maxSpeed) * h * 0.9; 
-            if (i === 0) chartCtx.moveTo(x, y);
-            else chartCtx.lineTo(x, y);
-        }
-        chartCtx.stroke();
-    }
-
-    function createCard(dl) {
-        const card = document.createElement('div');
-        card.className = 'download-card';
-        card.id = `dl-${dl.id}`;
-        const safeTitle = (dl.title || '').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;').replace(/"/g,'&quot;');
-        const thumbHtml = dl.thumbnail
-            ? `<img class="card-thumb" src="${dl.thumbnail.replace(/"/g,'&quot;')}" alt="" loading="lazy" decoding="async">`
-            : `<div class="card-icon"><i class="fas fa-arrow-down"></i></div>`;
-        card.innerHTML = `
-            ${thumbHtml}
-            <div class="card-details">
-                <div class="card-title" title="${safeTitle}">${safeTitle}${dl.isPlaylist ? ' <span style="opacity:0.5;font-size:0.75em">[PL]</span>' : ''}</div>
-                <div class="progress-container">
-                    <div class="progress-bar" style="width: 0%"></div>
-                </div>
-                <div class="card-meta"></div>
-            </div>
-            <div class="card-actions" style="display:flex; gap: 5px;"></div>
-        `;
-        // Pass the element directly: the card is not in the DOM yet, so an id
-        // lookup would miss and recurse back into createCard forever.
-        updateCard(dl, card);
-        return card;
-    }
-
-    // Electron Clipboard Integration — only check on window focus, not polling
-    let lastClipboardText = '';
-    function checkClipboard() {
-        if (!window.unigetAPI) return;
+    function sourceOf(dl) {
         try {
-            const text = window.unigetAPI.readClipboardText().trim();
-            if (text && text !== lastClipboardText &&
-                (text.includes('youtube.com/') || text.includes('youtu.be/') ||
-                 text.includes('vimeo.com/') || text.includes('twitch.tv/'))) {
-                lastClipboardText = text;
-                if (localStorage.getItem('uniget_quick_mode') === 'true') beginDownloadFromUrl(text);
+            const host = new URL(dl.url).hostname.replace(/^(www|m|mobile)\./, '');
+            const known = { 'youtube.com': 'YouTube', 'youtu.be': 'YouTube', 'x.com': 'X', 'twitter.com': 'X', 'tiktok.com': 'TikTok', 'instagram.com': 'Instagram', 'twitch.tv': 'Twitch' };
+            return known[host] || host;
+        } catch {
+            return /\[\d{15,20}\]$/.test(String(dl.title || '').trim()) ? 'X' : '';
+        }
+    }
+
+    function formatSize(bytes) {
+        const mb = Number(bytes) / 1048576;
+        if (!mb) return '';
+        const [value, unit] = mb >= 1024 ? [mb / 1024, 'GB'] : [mb, 'MB'];
+        return `${value.toLocaleString(currentLang, { maximumFractionDigits: value < 10 ? 1 : 0 })} ${unit}`;
+    }
+
+    function formatDuration(sec) {
+        if (!sec) return '';
+        const pad = (n) => String(n).padStart(2, '0');
+        const h = Math.floor(sec / 3600);
+        const m = Math.floor((sec % 3600) / 60);
+        return h ? `${h}:${pad(m)}:${pad(sec % 60)}` : `${m}:${pad(sec % 60)}`;
+    }
+
+    const formatDate = (value) => new Date(value).toLocaleDateString(currentLang, { day: 'numeric', month: 'long', year: 'numeric' });
+    const percentText = (dl) => (percent(dl) / 100).toLocaleString(currentLang, { style: 'percent' });
+    const percent = (dl) => Math.max(0, Math.min(100, Math.floor(Number(dl.progress) || 0)));
+    const known = (value) => value && !/unknown|n\/a|loading|^0 KiB|--/i.test(value);
+
+    function statusLine(dl) {
+        switch (kindOf(dl)) {
+            case 'reading': return sourceOf(dl);
+            case 'queued': return t('queued');
+            case 'paused': return `${t('paused_status')}, ${percentText(dl)}`;
+            case 'scheduled': return fill('starts_at', { time: new Date(dl.scheduledAt).toLocaleString(currentLang, { dateStyle: 'medium', timeStyle: 'short' }) });
+            case 'error': return dl.errorDetail || String(dl.status).replace(/^(error:|failed$)/, '') || t('error');
+            case 'active': {
+                const parts = [];
+                if (known(dl.eta)) parts.push(fill('time_left', { time: dl.eta }));
+                if (known(dl.speed)) parts.push(dl.speed.replace('iB/s', 'B/s'));
+                return parts.join(', ') || t('starting');
             }
-        } catch (e) {}
+            default: {
+                const { who } = nameOf(dl);
+                return [who, sourceOf(dl)].filter(Boolean).join(', ') || formatSize(dl.fileSize);
+            }
+        }
     }
 
-    // Check on window focus instead of polling every 3s
-    window.addEventListener('focus', checkClipboard);
-    // Also check once on load in case app opened with URL in clipboard
-    setTimeout(checkClipboard, 800);
-
-    // Final Support Button
-    const donateBtn = document.getElementById('donateBtn');
-    if (donateBtn) {
-        donateBtn.addEventListener('click', () => {
-            openExternalUrl('https://donate.bynogame.com/muhammeddolan');
-        });
+    function metaLine(dl) {
+        const { who } = nameOf(dl);
+        const media = dl.media || {};
+        const facts = [formatDuration(media.sec), media.w ? `${media.w}×${media.h}` : '', formatSize(dl.fileSize)].filter(Boolean).join(', ');
+        return [[who, sourceOf(dl)].filter(Boolean).join(', '), facts, dl.completedAt ? formatDate(dl.completedAt) : ''].filter(Boolean).join('. ');
     }
 
-    // Pin Window (Always on Top)
-    const pinWindowBtn = document.getElementById('pinWindowBtn');
-    let isAlwaysOnTop = false;
-    if (pinWindowBtn) {
-        pinWindowBtn.addEventListener('click', () => {
-            isAlwaysOnTop = !isAlwaysOnTop;
-            pinWindowBtn.classList.toggle('pinned', isAlwaysOnTop);
-            try {
-                if (window.unigetAPI) window.unigetAPI.setAlwaysOnTop(isAlwaysOnTop);
-            } catch(e) {}
-        });
+    // Simgeler tek elden: 20'lik ızgara, dolu ve köşeleri yumuşak biçimler.
+    const icon = (body) => `<svg class="icon" viewBox="0 0 20 20" aria-hidden="true">${body}</svg>`;
+    const ICON = {
+        play: icon('<path d="M6 4.2v11.6L15.4 10z"/>'),
+        pause: icon('<path d="M6.2 4.5v11M13.8 4.5v11" class="bar"/>'),
+        sound: icon('<path d="M3 8v4h3l4 3.4V4.6L6 8z"/><path d="M13.6 7.4a4 4 0 0 1 0 5.2M16 5a7.4 7.4 0 0 1 0 10" class="line"/>'),
+        muted: icon('<path d="M3 8v4h3l4 3.4V4.6L6 8z"/><path d="M13.6 7.8l4 4.4M17.6 7.8l-4 4.4" class="line"/>'),
+        expand: icon('<path d="M11.5 3.5h5v5M8.5 16.5h-5v-5M16 4l-4.6 4.6M4 16l4.6-4.6" class="line"/>'),
+        shrink: icon('<path d="M16.5 8.5h-5v-5M3.5 11.5h5v5M12 8l4.6-4.6M8 12l-4.6 4.6" class="line"/>'),
+        download: icon('<g class="arrow"><path d="M10 3v8M6.6 8L10 11.4 13.4 8" class="line"/></g><path d="M3.5 13v3.5h13V13" class="line"/>')
+    };
+
+    // ── Liste ─────────────────────────────────────────────────────
+    function coverUrl(dl) {
+        if (dl.media && dl.media.thumb) return `/api/thumb/${encodeURIComponent(dl.id)}`;
+        return /^https:/.test(dl.thumbnail || '') ? dl.thumbnail : '';
     }
 
-    // Quick Download Mode
-    const quickDownloadCheck = document.getElementById('quickDownloadCheck');
-    let isQuickMode = localStorage.getItem('uniget_quick_mode') === 'true';
-    if (quickDownloadCheck) {
-        quickDownloadCheck.checked = isQuickMode;
-        quickDownloadCheck.addEventListener('change', (e) => {
-            isQuickMode = e.target.checked;
-            localStorage.setItem('uniget_quick_mode', isQuickMode);
-        });
+    const isAudio = (dl) => dl.quality === 'audio' || /\.(mp3|m4a|aac|wav|flac|ogg)$/i.test(dl.filePath || '');
+
+    function visibleItems() {
+        const all = Object.values(items).reverse();
+        const pending = all.filter((dl) => kindOf(dl) !== 'completed');
+        const done = all.filter((dl) => kindOf(dl) === 'completed')
+            .sort((a, b) => String(b.completedAt || '').localeCompare(String(a.completedAt || '')));
+        const needle = lower(query);
+        return [...pending, ...done].filter((dl) => !needle || lower(`${dl.title} ${nameOf(dl).title} ${sourceOf(dl)}`).includes(needle));
     }
 
-    // Install UserScript (Tampermonkey)
-    const installUserScriptBtn = document.getElementById('installUserScriptBtn');
-    if (installUserScriptBtn) {
-        installUserScriptBtn.addEventListener('click', () => {
-            playSound('start');
-            openExternalUrl(`${window.location.origin}/uniget-extension.user.js`);
-            if (setupModal) setupModal.style.display = 'none';
-        });
+    function rowHtml(dl) {
+        const kind = kindOf(dl);
+        const cover = coverUrl(dl);
+        const side = kind === 'active' ? percentText(dl) : kind === 'completed' ? formatDuration(dl.media && dl.media.sec) : '';
+        const busy = /reading|active|paused/.test(kind);
+        const state = kind === 'error' ? ' is-error' : busy ? ` is-${kind}` : '';
+        const since = Date.now() - (finishedAt[dl.id] || 0);
+        const fill = busy ? `<i class="fill" style="transform:scaleX(${percent(dl) / 100})"></i>`
+            : since < FINISH_MS ? `<i class="fill is-finishing" style="animation-delay:-${since}ms"></i>` : '';
+        return `<button type="button" class="row${state}" data-id="${esc(dl.id)}" aria-current="${dl.id === selectedId}">${fill}
+            <span class="cover">${cover ? `<img src="${esc(cover)}" alt="" loading="lazy" decoding="async">` : isAudio(dl) ? 'MP3' : busy ? ICON.download : ''}</span>
+            <span class="row-text"><span class="row-title">${esc(nameOf(dl).title)}</span><span class="row-sub num">${esc(statusLine(dl))}</span></span>
+            <span class="row-side num">${esc(side)}</span>
+        </button>`;
     }
 
-    if (firefoxAddonBtn) {
-        firefoxAddonBtn.addEventListener('click', () => {
-            playSound('open');
-            openExternalUrl(firefoxAddonUrl);
-        });
+    function render() {
+        const list = visibleItems();
+        if (!items[selectedId]) selectedId = (list.find((dl) => /active|completed/.test(kindOf(dl))) || list[0] || {}).id || null;
+        const focused = document.activeElement && document.activeElement.closest('.row');
+        const focusId = focused && focused.dataset.id;
+        $('list').innerHTML = list.map(rowHtml).join('')
+            || `<p class="list-empty">${esc(t(query ? 'no_results' : 'no_downloads'))}</p>`;
+        if (focusId) rowOf(focusId)?.focus();
+        const total = Object.keys(items).length;
+        $('listCount').textContent = query ? `${list.length} / ${total}` : total || '';
+        renderViewer();
     }
 
-    if (chromePackageBtn) {
-        chromePackageBtn.addEventListener('click', () => {
-            playSound('open');
-            openExternalUrl(chromePackageUrl);
-        });
+    const rowOf = (id) => $('list').querySelector(`.row[data-id="${CSS.escape(id)}"]`);
+
+    function select(id, open) {
+        selectedId = id;
+        $('list').querySelectorAll('.row').forEach((row) => row.setAttribute('aria-current', String(row.dataset.id === id)));
+        if (open) $('shell').classList.add('is-viewing');
+        renderViewer();
     }
 
-    // Onboarding
-    const onboardingModal = document.getElementById('onboardingModal');
-    const finishOnboardingBtn = document.getElementById('finishOnboardingBtn');
-    if (!localStorage.getItem('uniget_onboarded')) {
-        if (onboardingModal) onboardingModal.style.display = 'flex';
-    }
-    if (finishOnboardingBtn) {
-        finishOnboardingBtn.addEventListener('click', () => {
-            playSound('success');
-            localStorage.setItem('uniget_onboarded', 'true');
-            if (onboardingModal) onboardingModal.style.display = 'none';
-        });
-    }
+    // Kapak yüklenemezse kutu boş kalır, kırık görsel simgesi çıkmaz.
+    document.addEventListener('error', (e) => {
+        if (e.target.tagName === 'IMG') e.target.remove();
+    }, true);
 
-    // Drag & Drop Handling
-    const dragOverlay = document.getElementById('dragOverlay');
-    let dragCounter = 0;
-    document.addEventListener('dragenter', (e) => {
-        e.preventDefault();
-        dragCounter++;
-        if (dragOverlay) dragOverlay.classList.add('active');
+    $('list').addEventListener('click', (e) => {
+        const row = e.target.closest('.row');
+        if (row) select(row.dataset.id, true);
     });
-    document.addEventListener('dragleave', (e) => {
+    $('list').addEventListener('keydown', (e) => {
+        if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp') return;
+        const row = document.activeElement.closest('.row');
+        const next = row && (e.key === 'ArrowDown' ? row.nextElementSibling : row.previousElementSibling);
+        if (!next) return;
         e.preventDefault();
-        dragCounter--;
-        if (dragCounter === 0 && dragOverlay) dragOverlay.classList.remove('active');
+        next.focus();
+        select(next.dataset.id);
     });
-    document.addEventListener('dragover', (e) => {
+    $('searchInput').addEventListener('input', () => {
+        query = $('searchInput').value.trim();
+        render();
+    });
+
+    // ── Sağ taraf ─────────────────────────────────────────────────
+    const button = (action, key, cls = 'link') => `<button type="button" class="${cls}" data-action="${action}">${esc(t(key))}</button>`;
+
+    let viewerKey = '';
+    function renderViewer(force) {
+        const dl = items[selectedId];
+        const kind = dl ? kindOf(dl) : 'none';
+        const key = `${selectedId}|${kind}|${currentLang}`;
+        // Oynayan video, arka plandaki güncellemelerde baştan kurulmaz.
+        if (key === viewerKey && !force) return updateViewer(dl, kind);
+        viewerKey = key;
+
+        if (!dl) {
+            $('shell').classList.remove('is-viewing');
+            $('viewer').classList.remove('is-bare');
+            $('viewer').innerHTML = `<div class="welcome"><h2>${esc(t('welcome_title'))}</h2><p>${esc(t('welcome_text'))}</p></div>`;
+            return;
+        }
+
+        const cover = coverUrl(dl);
+        const glyph = isAudio(dl) ? '<span class="glyph">MP3</span>' : '';
+        let stage = '';
+        let controls = '';
+        let actions;
+        if (/reading|active|paused|queued|scheduled/.test(kind)) {
+            // Kapak gri başlar, indikçe soldan sağa renklenir.
+            const img = cover ? `<img src="${esc(cover)}" alt=""><img class="color" src="${esc(cover)}" alt="">` : '';
+            stage = `<div class="develop is-${kind}"><i class="fill"></i>${ICON.download}${img}<i class="edge"></i></div>`;
+        }
+        if (kind === 'completed') {
+            stage = `${glyph}<video preload="metadata" src="/api/media/${encodeURIComponent(dl.id)}"${cover ? ` poster="${esc(cover)}"` : ''}></video>
+                <button type="button" class="play" tabindex="-1" aria-hidden="true">${ICON.play}</button>`;
+            controls = playerControls();
+            actions = button('copy-file', 'copy_file', 'solid') + button('open', 'open_player') + button('reveal', 'reveal')
+                + (dl.url ? button('copy-link', 'copy_link') : '') + button('remove', 'remove', 'link push');
+        } else if (kind === 'error') {
+            actions = button('retry', 'retry', 'solid') + button('copy-error', 'copy_error') + button('remove', 'remove', 'link push');
+        } else if (kind === 'paused') {
+            actions = button('resume', 'resume', 'solid') + button('remove', 'cancel');
+        } else {
+            actions = (kind === 'active' ? button('pause', 'pause') : '') + (kind === 'reading' ? '' : button('remove', 'cancel'));
+        }
+        $('viewer').classList.toggle('is-bare', !stage);
+        $('viewer').innerHTML = `<button type="button" class="link back" data-action="back">${esc(t('back_to_list'))}</button>
+            <div class="player"><div class="stage">${stage}</div>${controls}</div>
+            <h2></h2>
+            <p class="meta num${kind === 'error' ? ' error' : ''}"></p>
+            <div class="actions">${actions}</div>`;
+        const frame = $('viewer').querySelector('.develop');
+        const image = frame && frame.querySelector('img');
+        if (image) image.addEventListener('load', () => frame.style.setProperty('--ratio', image.naturalWidth / image.naturalHeight));
+        if (controls) wirePlayer();
+        updateViewer(dl, kind);
+    }
+
+    function updateViewer(dl, kind) {
+        if (!dl) return;
+        const root = $('viewer');
+        const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+        setText(root.querySelector('h2'), nameOf(dl).title);
+        setText(root.querySelector('.meta'), kind === 'completed' ? metaLine(dl)
+            : kind === 'reading' ? dl.url
+            : kind === 'active' ? `${percentText(dl)}. ${statusLine(dl)}` : statusLine(dl));
+        const frame = root.querySelector('.develop');
+        if (frame) frame.style.setProperty('--done', percent(dl) / 100);
+    }
+
+    // ── Oynatıcı ──────────────────────────────────────────────────
+    const SPEEDS = [1, 1.5, 2, 0.5];
+
+    function playerControls() {
+        const control = (name, key, body) => `<button type="button" class="control" data-player="${name}" aria-label="${esc(t(key))}" title="${esc(t(key))}">${body}</button>`;
+        return `<div class="controls">
+            ${control('toggle', 'play', ICON.play)}
+            <span class="time num"></span>
+            <input type="range" class="slider seek" min="0" max="1000" value="0" aria-label="${esc(t('seek'))}">
+            ${control('speed', 'speed_label', '1×')}
+            ${control('mute', 'mute', ICON.sound)}
+            <input type="range" class="slider volume" min="0" max="100" aria-label="${esc(t('volume'))}">
+            ${control('full', 'fullscreen', ICON.expand)}
+        </div>`;
+    }
+
+    function wirePlayer() {
+        const root = $('viewer').querySelector('.player');
+        const video = root.querySelector('video');
+        const seek = root.querySelector('.seek');
+        const volume = root.querySelector('.volume');
+        const time = root.querySelector('.time');
+        const part = (name) => root.querySelector(`[data-player="${name}"]`);
+        const setIcon = (name, body, key) => {
+            part(name).innerHTML = body;
+            part(name).title = t(key);
+            part(name).setAttribute('aria-label', t(key));
+        };
+        const paint = (slider, ratio) => {
+            slider.value = ratio * slider.max;
+            slider.style.setProperty('--value', ratio);
+        };
+
+        const drawTime = () => {
+            const total = video.duration || 0;
+            paint(seek, total ? video.currentTime / total : 0);
+            const text = `${formatDuration(Math.floor(video.currentTime)) || '0:00'} / ${formatDuration(Math.round(total)) || '0:00'}`;
+            time.textContent = text;
+            seek.setAttribute('aria-valuetext', text);
+        };
+        const loop = () => {
+            if (!video.isConnected) return;
+            drawTime();
+            if (!video.paused) requestAnimationFrame(loop);
+        };
+        const toggle = () => (video.paused ? video.play().catch(() => {}) : video.pause());
+        const jump = (sec) => { video.currentTime = Math.max(0, Math.min(video.duration || 0, video.currentTime + sec)); };
+        const full = () => (document.fullscreenElement ? document.exitFullscreen() : root.requestFullscreen().catch(() => {}));
+
+        video.volume = Number(localStorage.getItem('uniget_volume') ?? 1);
+        const drawVolume = () => {
+            const silent = video.muted || video.volume === 0;
+            paint(volume, silent ? 0 : video.volume);
+            setIcon('mute', silent ? ICON.muted : ICON.sound, silent ? 'unmute' : 'mute');
+        };
+        const mute = () => {
+            if (video.volume === 0) video.volume = 1;
+            else video.muted = !video.muted;
+        };
+        drawVolume();
+        drawTime();
+
+        video.addEventListener('loadedmetadata', drawTime);
+        video.addEventListener('seeked', drawTime);
+        video.addEventListener('play', () => { root.classList.add('is-started'); setIcon('toggle', ICON.pause, 'pause_video'); loop(); });
+        video.addEventListener('pause', () => setIcon('toggle', ICON.play, 'play'));
+        video.addEventListener('ended', () => root.classList.remove('is-started'));
+        video.addEventListener('volumechange', () => {
+            drawVolume();
+            localStorage.setItem('uniget_volume', String(video.volume));
+        });
+        video.addEventListener('error', () => {
+            root.querySelector('.controls').remove();
+            root.querySelector('.play').remove();
+            toast(t('cannot_play'));
+        }, { once: true });
+
+        seek.addEventListener('input', () => {
+            video.currentTime = (seek.value / seek.max) * (video.duration || 0);
+            drawTime();
+        });
+        volume.addEventListener('input', () => {
+            video.muted = false;
+            video.volume = volume.value / volume.max;
+        });
+        root.querySelector('.stage').addEventListener('click', toggle);
+        root.querySelector('.stage').addEventListener('dblclick', full);
+        root.querySelector('.controls').addEventListener('click', (e) => {
+            const name = e.target.closest('[data-player]')?.dataset.player;
+            if (name === 'toggle') toggle();
+            if (name === 'mute') mute();
+            if (name === 'full') full();
+            if (name === 'speed') {
+                video.playbackRate = SPEEDS[(SPEEDS.indexOf(video.playbackRate) + 1) % SPEEDS.length];
+                part('speed').textContent = `${video.playbackRate.toLocaleString(currentLang)}×`;
+            }
+        });
+        root.addEventListener('keydown', (e) => {
+            if (e.ctrlKey || e.altKey || e.metaKey) return;
+            const slider = e.target.matches('input');
+            const run = { k: toggle, m: mute, f: full, ArrowLeft: !slider && (() => jump(-5)), ArrowRight: !slider && (() => jump(5)) }[e.key];
+            if (!run) return;
+            e.preventDefault();
+            run();
+        });
+        root.addEventListener('fullscreenchange', () => {
+            const on = !!document.fullscreenElement;
+            setIcon('full', on ? ICON.shrink : ICON.expand, on ? 'exit_fullscreen' : 'fullscreen');
+        });
+        // Tam ekranda denetimler fare durunca çekilir.
+        let idleTimer = null;
+        root.addEventListener('mousemove', () => {
+            root.classList.remove('is-idle');
+            clearTimeout(idleTimer);
+            idleTimer = setTimeout(() => root.classList.add('is-idle'), 2000);
+        });
+    }
+
+    async function copyText(text, done) {
+        try {
+            await navigator.clipboard.writeText(text);
+            toast(done);
+        } catch (e) {
+            toast(e.message);
+        }
+    }
+
+    $('viewer').addEventListener('click', (e) => {
+        const target = e.target.closest('[data-action]');
+        const dl = items[selectedId];
+        if (!target || !dl) return;
+        const id = dl.id;
+        switch (target.dataset.action) {
+            case 'back':
+                $('viewer').querySelector('video')?.pause();
+                $('shell').classList.remove('is-viewing');
+                rowOf(id)?.focus();
+                break;
+            case 'copy-file':
+                target.disabled = true;
+                act(api('/api/copy-file', { id }), t('file_copied')).finally(() => { target.disabled = false; });
+                break;
+            case 'open': act(api('/api/open-file', { id })); break;
+            case 'reveal': act(api('/api/reveal-file', { id })); break;
+            case 'copy-link': copyText(dl.url, t('link_copied')); break;
+            case 'copy-error': copyText(`${dl.title}\n${dl.url || ''}\n${dl.errorDetail || dl.status}`, t('error_copied')); break;
+            case 'pause': act(api('/api/action', { id, action: 'pause' })); break;
+            case 'resume': act(api('/api/action', { id, action: 'resume' })); break;
+            case 'retry':
+                if (dl.local) { delete items[id]; start(dl.url, dl.options); }
+                else act(api('/api/action', { id, action: 'resume' }));
+                break;
+            case 'remove':
+                if (dl.local) drop(id);
+                else act(api('/api/action', { id, action: 'cancel' }));
+                break;
+        }
+    });
+
+    // Tepsiye inen pencerede ses çalmaya devam etmesin.
+    document.addEventListener('visibilitychange', () => {
+        if (document.hidden) $('viewer').querySelector('video')?.pause();
+    });
+
+    // Silinen kaydın yerine listedeki komşusu seçilir.
+    function drop(id) {
+        if (id === selectedId) {
+            const ids = visibleItems().map((dl) => dl.id);
+            const at = ids.indexOf(id);
+            selectedId = ids[at + 1] || ids[at - 1] || null;
+        }
+        delete items[id];
+        render();
+    }
+
+    // ── İndirme başlatma ──────────────────────────────────────────
+    async function onBattery() {
+        const battery = navigator.getBattery ? await navigator.getBattery().catch(() => null) : null;
+        return battery ? !battery.charging : false;
+    }
+
+    // Satır hemen görünür; başlık ve kapak okununca gerçek kayda dönüşür.
+    async function start(url, options = {}) {
+        const localId = `local-${++localSeq}`;
+        items[localId] = { id: localId, url, options, title: url, status: 'reading', local: true, quality: options.quality };
+        selectedId = localId;
+        render();
+        try {
+            let info = { title: t('playlist') };
+            if (!options.isPlaylist) {
+                info = await api('/api/info', { url });
+                if (info.downloadable === false) throw new Error(t('not_a_video'));
+            }
+            const { download } = await api('/api/download', {
+                quality: $('qualitySelect').value,
+                ...options,
+                url,
+                title: info.title,
+                thumbnail: info.thumbnail || null,
+                isOnBattery: await onBattery(),
+                profile: 'custom'
+            });
+            const wasSelected = selectedId === localId;
+            delete items[localId];
+            items[download.id] = { ...download, ...items[download.id] };
+            if (wasSelected) selectedId = download.id;
+        } catch (e) {
+            if (!items[localId]) return;
+            items[localId].status = 'failed';
+            items[localId].errorDetail = e.message;
+        }
+        render();
+    }
+
+    function submitUrls(text) {
+        const urls = parseUrls(text);
+        $('urlError').hidden = urls.length > 0;
+        if (!urls.length) {
+            $('urlError').textContent = t('invalid_url');
+            $('urlInput').focus();
+            return;
+        }
+        $('urlInput').value = '';
+        urls.forEach((url) => start(url));
+    }
+
+    $('captureForm').addEventListener('submit', (e) => {
         e.preventDefault();
+        submitUrls($('urlInput').value);
     });
+    $('urlInput').addEventListener('input', () => { $('urlError').hidden = true; });
+    // Tek satırlık kutu satır sonlarını yutar; birden çok bağlantı doğrudan sıraya girer.
+    $('urlInput').addEventListener('paste', (e) => {
+        const text = e.clipboardData.getData('text');
+        if (parseUrls(text).length < 2) return;
+        e.preventDefault();
+        submitUrls(text);
+    });
+
+    // Kopyalanmış video bağlantısı kutuya hazır gelir, indirmeyi kullanıcı başlatır.
+    let lastClipboard = '';
+    async function offerClipboard() {
+        if (!bridge || $('urlInput').value || document.querySelector('dialog[open]')) return;
+        const text = String(await bridge.readClipboardText().catch(() => '')).trim();
+        if (!text || text === lastClipboard) return;
+        lastClipboard = text;
+        if (!/^https?:\/\/([\w-]+\.)*(youtube\.com|youtu\.be|x\.com|twitter\.com|tiktok\.com|instagram\.com|vimeo\.com|twitch\.tv)\/\S+$/i.test(text)) return;
+        if (Object.values(items).some((dl) => dl.url === text)) return;
+        $('urlInput').value = text;
+    }
+    window.addEventListener('focus', offerClipboard);
+
+    // Sürükle bırak
+    let dragDepth = 0;
+    const showDrop = (on) => { $('dropOverlay').hidden = !on; };
+    document.addEventListener('dragenter', (e) => { e.preventDefault(); if (++dragDepth === 1) showDrop(true); });
+    document.addEventListener('dragleave', () => { if (--dragDepth <= 0) { dragDepth = 0; showDrop(false); } });
+    document.addEventListener('dragover', (e) => e.preventDefault());
     document.addEventListener('drop', (e) => {
         e.preventDefault();
-        dragCounter = 0;
-        if (dragOverlay) dragOverlay.classList.remove('active');
-        
-        const url = e.dataTransfer.getData('text/plain') || e.dataTransfer.getData('text/uri-list');
-        if (url && (url.includes('http://') || url.includes('https://'))) {
-            beginDownloadFromUrl(url);
+        dragDepth = 0;
+        showDrop(false);
+        submitUrls(e.dataTransfer.getData('text/uri-list') || e.dataTransfer.getData('text/plain'));
+    });
+
+    // ── Seçenekler ────────────────────────────────────────────────
+    function fillQualities() {
+        const options = [['best', t('best')], ['2160', '2160p (4K)'], ['1440', '1440p'], ['1080', '1080p'], ['720', '720p'], ['480', '480p'], ['audio', t('audio')]];
+        for (const el of [$('qualitySelect'), $('optQuality')]) {
+            const value = el.value || localStorage.getItem('uniget_last_quality') || '1080';
+            el.innerHTML = options.map(([v, label]) => `<option value="${v}">${esc(label)}</option>`).join('');
+            el.value = value;
+            if (!el.value) el.value = '1080';
+        }
+    }
+    $('qualitySelect').addEventListener('change', () => localStorage.setItem('uniget_last_quality', $('qualitySelect').value));
+
+    $('optionsBtn').addEventListener('click', () => {
+        $('optionsForm').reset();
+        $('subtitleFields').hidden = true;
+        $('optError').hidden = true;
+        $('optUrl').value = $('urlInput').value;
+        $('optQuality').value = $('qualitySelect').value;
+        $('optAutoOpen').checked = localStorage.getItem('uniget_auto_open') === 'true';
+        $('optionsDialog').showModal();
+        $('optUrl').focus();
+    });
+    $('optSubtitles').addEventListener('change', () => { $('subtitleFields').hidden = !$('optSubtitles').checked; });
+    $('optionsForm').addEventListener('submit', (e) => {
+        e.preventDefault();
+        const [url] = parseUrls($('optUrl').value);
+        const badTime = [$('optStart'), $('optEnd')].find((el) => el.value.trim() && !/^\d{1,2}(:[0-5]\d){1,2}$/.test(el.value.trim()));
+        const error = !url ? t('invalid_url') : badTime ? t('invalid_time') : '';
+        $('optError').textContent = error;
+        $('optError').hidden = !error;
+        if (error) return (badTime && url ? badTime : $('optUrl')).focus();
+        localStorage.setItem('uniget_auto_open', String($('optAutoOpen').checked));
+        $('optionsDialog').close();
+        $('urlInput').value = '';
+        start(url, {
+            quality: $('optQuality').value,
+            isPlaylist: $('optPlaylist').checked,
+            autoOpen: $('optAutoOpen').checked,
+            subtitles: $('optSubtitles').checked,
+            subtitleLangs: $('optSubLang').value,
+            subtitleFormat: $('optSubFormat').value,
+            startTime: $('optStart').value.trim() || null,
+            endTime: $('optEnd').value.trim() || null,
+            scheduleAt: $('optSchedule').value ? new Date($('optSchedule').value).toISOString() : null
+        });
+    });
+
+    document.querySelectorAll('dialog').forEach((dialog) => {
+        dialog.addEventListener('click', (e) => {
+            if (e.target === dialog || e.target.closest('[data-close]')) dialog.close();
+        });
+    });
+
+    // ── Ayarlar ───────────────────────────────────────────────────
+    const tabs = [...document.querySelectorAll('[data-tab]')];
+    function showTab(name) {
+        tabs.forEach((tab) => {
+            const on = tab.dataset.tab === name;
+            tab.setAttribute('aria-selected', String(on));
+            tab.tabIndex = on ? 0 : -1;
+        });
+        document.querySelectorAll('[data-panel]').forEach((panel) => { panel.hidden = panel.dataset.panel !== name; });
+    }
+    tabs.forEach((tab, i) => {
+        tab.addEventListener('click', () => showTab(tab.dataset.tab));
+        tab.addEventListener('keydown', (e) => {
+            const step = { ArrowDown: 1, ArrowRight: 1, ArrowUp: -1, ArrowLeft: -1 }[e.key];
+            if (!step) return;
+            e.preventDefault();
+            const next = tabs[(i + step + tabs.length) % tabs.length];
+            next.focus();
+            showTab(next.dataset.tab);
+        });
+    });
+    showTab('general');
+
+    $('openSettingsBtn').addEventListener('click', () => {
+        $('settingsDialog').showModal();
+        refreshTools();
+        refreshExtension();
+    });
+
+    // Her ayar değiştiği anda kaydedilir; reddedilen değer eski hâline döner.
+    const settingInputs = [...document.querySelectorAll('[data-setting]')];
+    let config = {};
+    function showConfig(next) {
+        config = next;
+        settingInputs.forEach((el) => {
+            const value = config[el.dataset.setting];
+            if (el.type === 'checkbox') el.checked = value === true;
+            else el.value = value ?? '';
+        });
+    }
+    settingInputs.forEach((el) => el.addEventListener('change', async () => {
+        const name = el.dataset.setting;
+        const value = el.type === 'checkbox' ? el.checked : el.type === 'number' ? Number(el.value || 0) : el.value.trim();
+        try {
+            if (name === 'globalHotkey' && bridge) {
+                const result = await bridge.setHotkey(value);
+                if (!result.success) {
+                    await bridge.setHotkey(config.globalHotkey);
+                    throw new Error('Bu kısayol kullanılamıyor, başka bir tuş dene.');
+                }
+            }
+            showConfig((await api('/api/settings', { [name]: value })).config);
+            toast('Kaydedildi');
+        } catch (e) {
+            showConfig(config);
+            toast(e.message);
+        }
+    }));
+    $('selectDirBtn').addEventListener('click', async () => {
+        const dir = bridge && await bridge.selectFolder();
+        if (!dir) return;
+        $('downloadDirInput').value = dir;
+        $('downloadDirInput').dispatchEvent(new Event('change'));
+    });
+    $('selectDirBtn').hidden = !bridge;
+
+    // Windows'ta otomatik başlatma Electron'dan, Linux'ta sunucudan yönetilir.
+    const readAutostart = () => (bridge ? bridge.getAutostart() : api('/api/autostart/status'));
+    readAutostart().then((state) => {
+        $('autostartCheck').checked = !!state.enabled;
+        $('autostartRow').hidden = state.supported === false;
+    }).catch(() => { $('autostartRow').hidden = true; });
+    $('autostartCheck').addEventListener('change', () => {
+        const enabled = $('autostartCheck').checked;
+        act(bridge ? bridge.setAutostart(enabled) : api('/api/autostart', { enabled }), 'Kaydedildi');
+    });
+
+    const pinned = $('alwaysOnTopCheck');
+    pinned.closest('.switch').hidden = !bridge;
+    pinned.addEventListener('change', () => bridge.setAlwaysOnTop(pinned.checked));
+
+    const systemDark = matchMedia('(prefers-color-scheme: dark)');
+    function applyTheme() {
+        const choice = localStorage.getItem('uniget_theme') || 'system';
+        const dark = choice === 'dark' || (choice === 'system' && systemDark.matches);
+        document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+        $('themeSelect').value = choice;
+        if (bridge) bridge.setTitleBar(dark ? '#eceef4' : '#161a24');
+    }
+    $('themeSelect').addEventListener('change', () => {
+        localStorage.setItem('uniget_theme', $('themeSelect').value);
+        applyTheme();
+    });
+    systemDark.addEventListener('change', applyTheme);
+    applyTheme();
+
+    $('langSelect').value = currentLang;
+    $('langSelect').addEventListener('change', () => setLanguage($('langSelect').value));
+    window.onLangChange = (lang) => {
+        if (bridge) bridge.changeLang(lang);
+        fillQualities();
+        render();
+    };
+
+    $('openFolderBtn').addEventListener('click', () => act(api('/api/open-folder', {})));
+    $('donateBtn').addEventListener('click', () => openExternal('https://donate.bynogame.com/muhammeddolan'));
+    $('clearListBtn').addEventListener('click', () => act(api('/api/clear-completed', {}), 'Liste temizlendi'));
+    $('exportListBtn').addEventListener('click', () => {
+        const link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob([JSON.stringify(items, null, 2)], { type: 'application/json' }));
+        link.download = `uniget-liste-${new Date().toISOString().slice(0, 10)}.json`;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+    });
+
+    // ── Tarayıcı eklentisi ────────────────────────────────────────
+    async function refreshExtension() {
+        try {
+            const state = await api('/api/extension/status');
+            const running = document.body.dataset.unigetExtensionVersion;
+            const outdated = state.updateAvailable || (running && running !== state.latestVersion);
+            $('extensionVersion').textContent = state.installedVersion ? `v${state.installedVersion}` : '';
+            $('extensionStatusText').textContent = t(!state.installedVersion ? 'extension_not_installed' : outdated ? 'extension_update_ready' : 'extension_folder_ready');
+        } catch (e) {
+            $('extensionStatusText').textContent = e.message;
+        }
+    }
+    $('firefoxAddonBtn').addEventListener('click', () => openExternal(FIREFOX_ADDON));
+    $('chromePackageBtn').addEventListener('click', () => openExternal(`${location.origin}/extension/chrome-package`));
+    $('userscriptBtn').addEventListener('click', () => openExternal(`${location.origin}/uniget-extension.user.js`));
+    $('openExtensionFolderBtn').addEventListener('click', () => act(api('/api/extension/open-folder', {})));
+
+    // ── Güncelleme ve araçlar ─────────────────────────────────────
+    function showUpdate(state) {
+        const version = state.latestVersion ? ` v${state.latestVersion}` : '';
+        const text = {
+            checking: 'Kontrol ediliyor',
+            available: `Yeni sürüm${version} indiriliyor`,
+            downloading: `Yeni sürüm indiriliyor, %${state.percent || 0}`,
+            downloaded: `Yeni sürüm${version} hazır.`,
+            'up-to-date': 'UniGet güncel.',
+            disabled: 'Güncelleme yalnızca kurulu uygulamada çalışır.',
+            error: `Güncelleme kontrol edilemedi: ${String(state.error || '').slice(0, 200)}`
+        }[state.status];
+        if (text) $('updateStatus').textContent = text;
+        $('installUpdateBtn').hidden = state.status !== 'downloaded';
+    }
+    if (bridge) {
+        bridge.getUpdateStatus().then(showUpdate).catch(() => {});
+        bridge.onUpdateStatus(showUpdate);
+    }
+    $('checkUpdatesBtn').addEventListener('click', async () => {
+        $('checkUpdatesBtn').disabled = true;
+        showUpdate({ status: 'checking' });
+        try {
+            if (bridge) {
+                showUpdate(await bridge.checkForUpdates());
+            } else {
+                const data = await api('/api/update-check');
+                if (data.hasUpdate) openExternal(data.url);
+                showUpdate({ status: data.hasUpdate ? 'available' : 'up-to-date', latestVersion: data.latestVersion });
+            }
+        } catch (e) {
+            showUpdate({ status: 'error', error: e.message });
+        } finally {
+            $('checkUpdatesBtn').disabled = false;
+        }
+    });
+    $('installUpdateBtn').addEventListener('click', async () => {
+        const result = await bridge.installUpdate();
+        if (result.success === false) toast(result.error);
+    });
+
+    async function refreshTools() {
+        try {
+            const data = await api('/api/tools');
+            $('appVersion').textContent = `v${data.appVersion}`;
+            $('toolStatus').textContent = `yt-dlp ${data.ytDlp.version || 'bulunamadı'}, FFmpeg ${data.ffmpeg.available ? 'hazır' : 'yok (kapaklar ve yüksek kalite çalışmaz)'}`;
+            $('installFfmpegBtn').hidden = data.ffmpeg.available;
+            $('updateYtDlpBtn').hidden = !data.ytDlp.updatable;
+            return data;
+        } catch (e) {
+            $('toolStatus').textContent = `Araç durumu okunamadı: ${e.message}`;
+            return null;
+        }
+    }
+
+    async function runTool(btn, busyText, job) {
+        btn.disabled = true;
+        $('toolStatus').textContent = busyText;
+        try {
+            const message = await job();
+            await refreshTools();
+            toast(message);
+        } catch (e) {
+            $('toolStatus').textContent = e.message;
+        } finally {
+            btn.disabled = false;
+        }
+    }
+    $('updateYtDlpBtn').addEventListener('click', () => runTool($('updateYtDlpBtn'), 'yt-dlp indiriliyor', async () => {
+        const data = await api('/api/tools/update-ytdlp', {});
+        return data.updated ? `yt-dlp güncellendi: ${data.version}` : 'yt-dlp zaten güncel';
+    }));
+    $('installFfmpegBtn').addEventListener('click', () => runTool($('installFfmpegBtn'), 'FFmpeg indiriliyor, birkaç dakika sürebilir', async () => {
+        await api('/api/tools/install-ffmpeg', {});
+        return 'FFmpeg kuruldu';
+    }));
+
+    // Eksik araç bildirimi ve tek tıkla onarım
+    let repairDismissed = false;
+    function showRepair(descKey = 'repair_desc', detail = '') {
+        if (repairDismissed) return;
+        $('repairTitle').textContent = t('repair_title');
+        $('repairDesc').textContent = `${t(descKey)} ${detail}`.trim();
+        $('repairBanner').hidden = false;
+    }
+    const toolMissing = (dl) => dl.status === 'error:yt-dlp-not-found';
+
+    async function repairTools(btn) {
+        btn.disabled = true;
+        $('repairDesc').textContent = $('toolStatus').textContent = t('repair_running');
+        try {
+            await api('/api/tools/update-ytdlp', {});
+            let tools = await refreshTools();
+            // FFmpeg isteğe bağlıdır: kurulamazsa yt-dlp yine çalışır.
+            if (tools && !tools.ffmpeg.available) {
+                await api('/api/tools/install-ffmpeg', {}).catch((e) => toast(e.message));
+                tools = await refreshTools();
+            }
+            if (!tools || !tools.ytDlp.version) throw new Error('yt-dlp');
+            Object.values(items).filter(toolMissing).forEach((dl) => api('/api/action', { id: dl.id, action: 'resume' }).catch(() => {}));
+            $('repairBanner').hidden = true;
+            toast(t('repair_done'));
+        } catch (e) {
+            $('toolStatus').textContent = `${t('repair_failed')} ${e.message}`;
+            showRepair('repair_failed', e.message);
+        } finally {
+            btn.disabled = false;
+        }
+    }
+    $('repairToolsBtn').addEventListener('click', () => repairTools($('repairToolsBtn')));
+    $('repairToolsSettingsBtn').addEventListener('click', () => repairTools($('repairToolsSettingsBtn')));
+    $('repairDismissBtn').addEventListener('click', () => {
+        repairDismissed = true;
+        $('repairBanner').hidden = true;
+    });
+
+    // ── Kısayollar ────────────────────────────────────────────────
+    document.addEventListener('keydown', (e) => {
+        if (document.querySelector('dialog[open]')) return;
+        const typing = /^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName);
+        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+            e.preventDefault();
+            $('shell').classList.remove('is-viewing');
+            $('urlInput').select();
+        } else if (e.key === '/' && !typing) {
+            e.preventDefault();
+            $('shell').classList.remove('is-viewing');
+            $('searchInput').select();
+        } else if (e.key === 'Escape' && document.activeElement === $('searchInput')) {
+            $('searchInput').value = query = '';
+            render();
         }
     });
 
-    // Extension Detection - check correct attribute set by content.js
-    setInterval(() => {
-        const isExtensionActive = document.body.dataset.unigetExtension === "active";
-        const detectedVersion = document.body.dataset.unigetExtensionVersion || null;
-        if (openSetupBtn) {
-            const outdated = !!(extensionLatestVersion && detectedVersion && detectedVersion !== extensionLatestVersion);
-            if (outdated) {
-                openSetupBtn.style.color = "var(--warning)";
-                openSetupBtn.title = typeof t === 'function' ? t('extension_update_available') : "Extension update available";
-            } else if (isExtensionActive) {
-                openSetupBtn.style.color = "var(--text-dim)";
-                openSetupBtn.title = "Eklenti Aktif";
-            } else {
-                openSetupBtn.style.color = "var(--accent)";
-                openSetupBtn.title = "Eklenti Kurulu Değil";
-            }
+    // ── Sunucudan gelen durum ─────────────────────────────────────
+    const signature = (map) => Object.values(map).map((dl) => `${dl.id}:${dl.status}:${!!dl.media}:${dl.fileSize || 0}`).join('|');
+    let lastSignature = null;
+
+    function replaceItems(data) {
+        const local = Object.values(items).filter((dl) => dl.local);
+        items = { ...data };
+        local.forEach((dl) => { items[dl.id] = dl; });
+        const next = signature(items);
+        if (next === lastSignature) return;
+        lastSignature = next;
+        if (Object.values(items).some(toolMissing)) showRepair();
+        render();
+    }
+
+    const refresh = () => api('/api/downloads').then(replaceItems).catch(() => {});
+
+    function notify(dl) {
+        const kind = kindOf(dl);
+        if (kind !== 'completed' && kind !== 'error') return;
+        const key = `${dl.id}:${dl.status}`;
+        if (notified.has(key) || config.lowNoiseNotifications === false) return;
+        notified.add(key);
+        if (!('Notification' in window) || Notification.permission === 'denied') return;
+        const note = new Notification(t(kind === 'completed' ? 'completed_status' : 'error'), { body: nameOf(dl).title });
+        note.onclick = () => {
+            select(dl.id, true);
+            if (bridge) bridge.focusWindow();
+            else window.focus();
+        };
+    }
+
+    const socket = io({ transports: ['websocket', 'polling'] });
+    socket.on('connect_error', refresh);
+    socket.on('initial-state', replaceItems);
+    socket.on('download-cancelled', ({ id }) => { if (items[id]) drop(id); });
+    socket.on('progress', (data) => {
+        const before = items[data.id];
+        // Bilinmeyen kaydın eksik ilerleme paketi boş satır oluşturmasın.
+        if (!before && data.title === undefined) return;
+        const dl = items[data.id] = { ...before, ...data };
+        const changed = !before || kindOf(before) !== kindOf(dl);
+
+        // Görüntü ve ses ayrı iner; ikinci dosyada yüzde sıfırdan başlar, çubuk geri kaçmasın.
+        if (!changed && kindOf(dl) === 'active') dl.progress = Math.max(percent(before), percent(dl));
+        if (changed && before && kindOf(dl) === 'completed') {
+            finishedAt[dl.id] = Date.now();
+            setTimeout(() => {
+                delete finishedAt[dl.id];
+                rowOf(dl.id)?.querySelector('.fill')?.remove();
+            }, FINISH_MS);
         }
-    }, 10000);
-});
+
+        if (changed) {
+            render();
+            if (before) notify(dl);
+            if (toolMissing(dl)) showRepair();
+            return;
+        }
+        const row = rowOf(dl.id);
+        if (row) {
+            // Satır yerinde güncellenir; yeniden çizilseydi yeşil dolgu akmaz, sıçrardı.
+            const holder = document.createElement('template');
+            holder.innerHTML = rowHtml(dl);
+            for (const part of ['.cover', '.row-title', '.row-sub', '.row-side']) {
+                const [old, fresh] = [row, holder.content].map((el) => el.querySelector(part));
+                if (old.innerHTML !== fresh.innerHTML) old.innerHTML = fresh.innerHTML;
+            }
+            const fill = row.querySelector('.fill:not(.is-finishing)');
+            if (fill) fill.style.transform = `scaleX(${percent(dl) / 100})`;
+        }
+        if (dl.id === selectedId) updateViewer(dl, kindOf(dl));
+    });
+
+    // Klasöre dışarıdan eklenen veya silinen dosyalar için seyrek yoklama
+    setInterval(refresh, 15000);
+
+    // ── Açılış ────────────────────────────────────────────────────
+    updateUI();
+    api('/api/settings').then(showConfig).catch((e) => toast(e.message));
+    refreshTools().then((tools) => { if (tools && !tools.ytDlp.version) showRepair(); });
+    setTimeout(offerClipboard, 800);
+})();

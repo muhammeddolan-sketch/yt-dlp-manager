@@ -1,6 +1,6 @@
 {
   "name": "yt-dlp-manager",
-  "version": "1.9.3",
+  "version": "1.9.5",
   "description": "Premium YT-DLP GUI Manager",
   "main": "main.js",
   "scripts": {
@@ -9,7 +9,7 @@
     "dist": "electron-builder",
     "dist:win": "electron-builder --win nsis",
     "dist:publish": "electron-builder --win nsis --publish always",
-    "test": "node --check server.js && node --check main.js && node --check preload.js && node --check public/app.js && node --check public/uniget-extension.user.js && node --check web-extension/background.js && node --check web-extension/content.js && node tests/api-smoke.test.js",
+    "test": "node --check server.js && node --check main.js && node --check preload.js && node --check public/app.js && node --check public/uniget-extension.user.js && node --check web-extension/background.js && node --check web-extension/content.js && node tests/api-smoke.test.js && node tests/regression.test.js",
     "pack:extension": "node scripts/pack-extensions.js chrome",
     "pack:extension:firefox": "node scripts/pack-extensions.js firefox",
     "pack:extension:all": "node scripts/pack-extensions.js"

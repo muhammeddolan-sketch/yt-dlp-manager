@@ -1,656 +1,246 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="tr">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; connect-src 'self' ws: wss: https://noembed.com; worker-src 'self' blob:; base-uri 'self';">    <title>UniGet</title>
+    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: https:; media-src 'self'; connect-src 'self' ws: wss:; base-uri 'self';">
+    <title>UniGet</title>
+    <link rel="icon" href="icon.png">
     <link rel="stylesheet" href="vendor/fonts/fonts.css">
-    <link rel="stylesheet" href="style.css?v=1.9.3">
-    <link rel="stylesheet" href="vendor/fontawesome/css/all.min.css">
-    <script src="i18n.js?v=1.9.3"></script>
+    <link rel="stylesheet" href="style.css?v=1.9.5">
+    <script src="i18n.js?v=1.9.5"></script>
 </head>
 <body>
-    <div class="app-container">
-        <aside class="sidebar">
-            <div class="sidebar-brand">
-                <img class="sidebar-logo" src="icon.png" alt="UniGet">
-                <div class="sidebar-brand-copy">
-                    <strong>UniGet</strong>
-                    <span>Media Manager</span>
-                </div>
-                <button id="sidebarCollapseBtn" class="sidebar-collapse-btn" type="button" aria-expanded="true" title="Soldaki sütunu küçült">
-                    <i class="fas fa-chevron-left" aria-hidden="true"></i>
-                </button>
-            </div>
+    <header class="titlebar"><span>UniGet</span></header>
 
-            <button id="newDownloadBtn" class="sidebar-primary" type="button">
-                <i class="fas fa-plus"></i>
-                <span data-i18n="new_download">Yeni İndirme</span>
-            </button>
-
-            <p class="sidebar-label" data-i18n="library">Kitaplık</p>
-            <nav class="sidebar-nav" aria-label="Library">
-                <button class="nav-item active" data-view="all" type="button" title="Tümü" data-i18n-title="all">
-                    <i class="fas fa-list"></i>
-                    <span data-i18n="all">Tümü</span>
-                    <span class="nav-count" id="countAll">0</span>
-                </button>
-                <button class="nav-item" data-view="downloading" type="button" title="İndiriliyor" data-i18n-title="downloading">
-                    <i class="fas fa-download"></i>
-                    <span data-i18n="downloading">İndiriliyor</span>
-                    <span class="nav-count" id="countDownloading">0</span>
-                </button>
-                <button class="nav-item" data-view="completed" type="button" title="Tamamlandı" data-i18n-title="completed">
-                    <i class="fas fa-check-circle"></i>
-                    <span data-i18n="completed">Tamamlandı</span>
-                    <span class="nav-count" id="countCompleted">0</span>
-                </button>
-            </nav>
-
-            <p class="sidebar-label" data-i18n="tools">Araçlar</p>
-            <div class="sidebar-actions">
-                <button id="openSetupBtn" class="sidebar-action" type="button" title="Eklenti Kurulumu">
-                    <i class="fas fa-puzzle-piece"></i>
-                    <span data-i18n="setup_guide">Eklenti Kurulumu</span>
-                </button>
-                <button id="openFolderGlobal" class="sidebar-action" type="button" title="Klasörü Aç" data-i18n-title="open_folder">
-                    <i class="fas fa-folder-open"></i>
-                    <span data-i18n="open_folder">Klasörü Aç</span>
-                </button>
-                <button id="exportListBtn" class="sidebar-action" type="button" title="Listeyi Dışa Aktar" data-i18n-title="export_list">
-                    <i class="fas fa-file-export"></i>
-                    <span data-i18n="export_list">Listeyi Dışa Aktar</span>
-                </button>
-                <button id="clearCompletedBtn" class="sidebar-action" type="button" title="Temizle" data-i18n-title="clear">
-                    <i class="fas fa-broom"></i>
-                    <span data-i18n="clear">Temizle</span>
-                </button>
-            </div>
-
-            <div class="sidebar-spacer"></div>
-
-            <div class="sidebar-bottom">
-                <button id="donateBtn" class="sidebar-icon-btn donate-tool" type="button" title="Destek Ol" data-i18n-title="support">
-                    <i class="fas fa-heart"></i>
-                </button>
-                <button id="themeToggleBtn" class="sidebar-icon-btn" type="button" title="Tema">
-                    <i class="fas fa-moon"></i>
-                </button>
-                <button id="openSettingsBtn" class="sidebar-icon-btn" type="button" title="Ayarlar" data-i18n-title="settings">
-                    <i class="fas fa-sliders-h"></i>
-                </button>
-            </div>
-            <span class="version sidebar-version">v1.9.3</span>
-        </aside>
-
-        <main class="main-content">
-            <div class="library-toolbar">
-                <span id="libraryViewLabel" class="library-view">İndirmeler</span>
-                <span id="librarySummary" class="library-summary">0 video</span>
-                <label class="library-search">
-                    <i class="fas fa-search"></i>
-                    <input type="text" id="filterInput" data-i18n="filter_placeholder" placeholder="İndirmelerde ara...">
-                </label>
-            </div>
-
-            <div id="repairBanner" class="repair-banner" hidden>
-                <i class="fas fa-triangle-exclamation repair-banner-icon" aria-hidden="true"></i>
-                <div class="repair-banner-body">
-                    <p id="repairTitle" data-i18n="repair_title">İndirme araçları eksik</p>
-                    <p id="repairDesc" class="repair-banner-desc"></p>
-                    <p class="repair-banner-hint" data-i18n="repair_defender"></p>
-                </div>
-                <button id="repairToolsBtn" class="btn-primary repair-banner-btn" type="button">
-                    <i class="fas fa-wrench"></i>
-                    <span data-i18n="repair_btn">Araçları Onar</span>
-                </button>
-                <button id="repairDismissBtn" class="btn-icon" type="button" title="Kapat" data-i18n-title="cancel">
-                    <i class="fas fa-times"></i>
-                </button>
-            </div>
-
-            <section class="download-list" id="downloadList">
-                <div class="empty-state">
-                    <i class="fas fa-cloud-download-alt"></i>
-                    <p data-i18n="no_downloads">Henüz bir indirme yok.</p>
-                </div>
-            </section>
-        </main>
-    </div>
-
-    <div id="addModal" class="modal">
-        <div class="modal-content add-modal">
-            <button class="close-add modal-close" type="button" aria-label="Kapat">&times;</button>
-            <p class="section-label">Yeni İndirme</p>
-            <h3>Bağlantı ekle</h3>
-            <form id="addForm" novalidate>
-                <label class="field">
-                    <span>Video veya çalma listesi bağlantısı</span>
-                    <input type="text" id="addUrlInput" placeholder="https://..." autocomplete="off" spellcheck="false">
-                </label>
-                <label class="check-row">
-                    <input type="checkbox" id="addPlaylistCheck">
-                    <span>Çalma listesinin tamamını indir</span>
-                </label>
-                <label class="check-row">
-                    <input type="checkbox" id="quickDownloadCheck">
-                    <span>Hızlı indir (seçenekleri sormadan başlat)</span>
-                </label>
-                <div class="add-modal-actions">
-                    <button type="button" class="btn-secondary close-add">Vazgeç</button>
-                    <button type="submit" id="addSubmitBtn" class="btn-primary">Devam</button>
-                </div>
+    <main class="shell" id="shell">
+        <section class="side">
+            <form class="capture" id="captureForm" novalidate>
+                <input type="text" id="urlInput" data-i18n="paste_link" data-i18n-label="paste_link" autocomplete="off" spellcheck="false">
+                <button type="submit" class="solid" data-i18n="download_btn">İndir</button>
             </form>
-        </div>
-    </div>
+            <p class="form-error" id="urlError" role="alert" hidden></p>
+            <div class="capture-options">
+                <select id="qualitySelect" class="bare" data-i18n-label="quality"></select>
+                <button type="button" class="link" id="optionsBtn" data-i18n="options">Seçenekler</button>
+                <button type="button" class="link push" id="openFolderBtn" data-i18n="folder">Klasör</button>
+                <button type="button" class="link" id="openSettingsBtn" data-i18n="settings">Ayarlar</button>
+            </div>
 
-    <div id="infoModal" class="modal">
-        <div class="modal-content download-modal">
-            <button class="close-modal modal-close" type="button">&times;</button>
-            <div class="video-preview">
-                <img id="modalThumbnail" src="" alt="Thumbnail">
-                <div class="video-info">
-                    <p class="section-label" data-i18n="video_title">Video Başlığı</p>
-                    <h3 id="modalTitle">Video</h3>
-                    <p id="modalUploader" data-i18n="uploader">Yükleyici</p>
-                    <p id="modalDuration" data-i18n="duration">Süre: 00:00</p>
+            <div class="notice" id="repairBanner" role="status" hidden>
+                <strong id="repairTitle"></strong>
+                <p id="repairDesc"></p>
+                <p data-i18n="repair_defender"></p>
+                <div class="actions">
+                    <button type="button" class="solid" id="repairToolsBtn" data-i18n="repair_btn">Araçları Onar</button>
+                    <button type="button" class="link" id="repairDismissBtn" data-i18n="close">Kapat</button>
                 </div>
             </div>
 
-            <div class="form-grid">
-                <label class="field">
-                    <span data-i18n="quality">İndirme Kalitesi</span>
-                    <select id="qualityOption">
-                        <option value="best" data-i18n="best">En İyi (Orijinal)</option>
-                        <option value="2160">2160p (4K)</option>
-                        <option value="1440">1440p (2K)</option>
-                        <option value="1080">1080p (FHD)</option>
-                        <option value="720">720p (HD)</option>
-                        <option value="480">480p (SD)</option>
-                        <option value="audio" data-i18n="audio">Sadece Ses (MP3)</option>
-                    </select>
-                </label>
-                <label class="field">
-                    <span>Profil</span>
-                    <select id="profileOption">
-                        <option value="custom">Custom</option>
-                        <option value="fast_720">Fast 720p</option>
-                        <option value="archive_1080">Archive 1080p</option>
-                        <option value="podcast_audio">Podcast Audio</option>
-                    </select>
-                </label>
-                <label class="field">
-                    <span data-i18n="start_time">Başlangıç Zamanı</span>
-                    <input type="text" id="modalStartTime" placeholder="00:00:00">
-                </label>
-                <label class="field">
-                    <span data-i18n="end_time">Bitiş Zamanı</span>
-                    <input type="text" id="modalEndTime" placeholder="00:00:00">
-                </label>
-                <label class="field">
-                    <span>Zamanla (opsiyonel)</span>
-                    <input type="datetime-local" id="modalScheduleAt">
-                </label>
-                <div class="modal-options">
-                    <button type="button" class="btn-secondary" data-sched="5">+5 dk</button>
-                    <button type="button" class="btn-secondary" data-sched="60">+1 saat</button>
-                    <button type="button" class="btn-secondary" data-sched="1440">+1 gün</button>
-                </div>
+            <div class="find">
+                <input type="search" id="searchInput" data-i18n="search" data-i18n-label="search" autocomplete="off" spellcheck="false">
+                <span class="num" id="listCount"></span>
             </div>
+            <div class="list" id="list"></div>
+        </section>
 
-            <div class="modal-options">
-                <label class="check-row">
-                    <input type="checkbox" id="modalPlaylistCheck">
-                    <span data-i18n="playlist">Çalma Listesi</span>
-                </label>
-                <label class="check-row">
-                    <input type="checkbox" id="modalAutoOpenCheck" checked>
-                    <span data-i18n="auto_open">Klasörü Aç</span>
-                </label>
-                <label class="check-row">
-                    <input type="checkbox" id="modalSubtitlesCheck">
-                    <span data-i18n="embed_subtitles">Altyazıları Göm</span>
-                </label>
-                <label class="field">
-                    <span>Altyazı Dili</span>
-                    <select id="modalSubtitleLang">
-                        <option value="all,-live_chat">Tümü</option>
+        <section class="viewer" id="viewer" aria-live="off"></section>
+    </main>
+
+    <!-- Tek seferlik indirme seçenekleri -->
+    <dialog id="optionsDialog" class="dialog narrow" aria-labelledby="optionsTitle">
+        <form id="optionsForm" novalidate>
+            <h2 id="optionsTitle" data-i18n="options_title">Seçeneklerle indir</h2>
+            <label class="field">
+                <span data-i18n="link">Bağlantı</span>
+                <input type="text" id="optUrl" placeholder="https://" autocomplete="off" spellcheck="false">
+            </label>
+            <div class="pair">
+                <label class="field"><span data-i18n="quality">Kalite</span><select id="optQuality"></select></label>
+                <label class="field"><span data-i18n="schedule">Başlama zamanı</span><input type="datetime-local" id="optSchedule"></label>
+                <label class="field"><span data-i18n="cut_from">Şuradan kes</span><input type="text" id="optStart" placeholder="00:00:00"></label>
+                <label class="field"><span data-i18n="cut_to">Şuraya kadar</span><input type="text" id="optEnd" placeholder="00:00:00"></label>
+            </div>
+            <label class="check"><input type="checkbox" id="optPlaylist"><span data-i18n="whole_playlist">Çalma listesinin tamamını indir</span></label>
+            <label class="check"><input type="checkbox" id="optAutoOpen"><span data-i18n="auto_open">İşlem Bitince Klasörü Aç</span></label>
+            <label class="check"><input type="checkbox" id="optSubtitles"><span data-i18n="embed_subtitles">Altyazıları Göm</span></label>
+            <div class="pair" id="subtitleFields" hidden>
+                <label class="field"><span data-i18n="subtitle_lang">Altyazı dili</span>
+                    <select id="optSubLang">
+                        <option value="all,-live_chat" data-i18n="all">Tümü</option>
                         <option value="tr">Türkçe</option>
-                        <option value="en">İngilizce</option>
-                        <option value="tr,en">TR+EN</option>
+                        <option value="en">English</option>
+                        <option value="tr,en">Türkçe + English</option>
                     </select>
                 </label>
-                <label class="field">
-                    <span>Altyazı Formatı</span>
-                    <select id="modalSubtitleFormat">
-                        <option value="best">Otomatik</option>
+                <label class="field"><span data-i18n="subtitle_format">Altyazı biçimi</span>
+                    <select id="optSubFormat">
+                        <option value="best" data-i18n="automatic">Otomatik</option>
                         <option value="srt">SRT</option>
                         <option value="vtt">VTT</option>
                         <option value="ass">ASS</option>
                     </select>
                 </label>
             </div>
-
-            <button id="confirmDownload" class="btn-primary" type="button" data-i18n="start_download">İndirmeyi Başlat</button>
-        </div>
-    </div>
-
-    <div id="detailsModal" class="modal">
-        <div class="modal-content details-modal">
-            <button class="close-details modal-close" type="button">&times;</button>
-            <p class="section-label" data-i18n="details">İndirme Ayrıntıları</p>
-            <h3 id="detailsTitle" data-i18n="loading">Yükleniyor...</h3>
-            <div class="metric-row">
-                <div>
-                    <span data-i18n="speed">Anlık Hız</span>
-                    <strong id="detailsSpeed">--</strong>
-                </div>
-                <div>
-                    <span data-i18n="eta">Kalan Süre</span>
-                    <strong id="detailsEta">--:--</strong>
-                </div>
-                <div>
-                    <span data-i18n="progress">İlerleme</span>
-                    <strong id="detailsProg">%0</strong>
-                </div>
+            <p class="form-error" id="optError" role="alert" hidden></p>
+            <div class="actions end">
+                <button type="button" class="link" data-close data-i18n="cancel">İptal</button>
+                <button type="submit" class="solid" data-i18n="download_btn">İndir</button>
             </div>
-            <div class="chart-box">
-                <canvas id="speedChart"></canvas>
-            </div>
-        </div>
-    </div>
+        </form>
+    </dialog>
 
-    <div id="settingsModal" class="modal">
-        <div class="modal-content settings-modal">
-            <button class="close-settings modal-close" type="button">&times;</button>
-            <div class="modal-heading">
-                <span class="heading-icon"><i class="fas fa-sliders-h"></i></span>
-                <div>
-                    <p class="section-label" data-i18n="settings">Ayarlar</p>
-                    <h2>Uygulama tercihleri</h2>
+    <dialog id="settingsDialog" class="dialog settings" aria-labelledby="settingsTitle">
+        <nav class="tabs" role="tablist" aria-label="Ayar kategorileri">
+            <h2 id="settingsTitle" data-i18n="settings">Ayarlar</h2>
+            <button type="button" role="tab" data-tab="general">Genel</button>
+            <button type="button" role="tab" data-tab="downloads">İndirme</button>
+            <button type="button" role="tab" data-tab="browser">Tarayıcı</button>
+            <button type="button" role="tab" data-tab="tools">Güncelleme ve araçlar</button>
+            <span class="version" id="appVersion"></span>
+        </nav>
+        <div class="panels">
+            <button type="button" class="link close" data-close data-i18n="close">Kapat</button>
+
+            <div class="panel" role="tabpanel" data-panel="general">
+                <div class="pair">
+                    <label class="field"><span>Dil</span>
+                        <select id="langSelect">
+                            <option value="tr">Türkçe</option>
+                            <option value="en">English</option>
+                            <option value="de">Deutsch</option>
+                            <option value="fr">Français</option>
+                            <option value="es">Español</option>
+                        </select>
+                    </label>
+                    <label class="field"><span>Tema</span>
+                        <select id="themeSelect">
+                            <option value="system">Windows ile aynı</option>
+                            <option value="light">Açık</option>
+                            <option value="dark">Koyu</option>
+                        </select>
+                    </label>
                 </div>
-            </div>
-
-            <div class="settings-tabs" role="tablist" aria-label="Ayar kategorileri">
-                <button class="settings-tab active" type="button" role="tab" aria-selected="true" data-settings-tab="general">
-                    <i class="fas fa-sliders-h"></i><span>Genel</span>
-                </button>
-                <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="downloads">
-                    <i class="fas fa-download"></i><span>İndirme</span>
-                </button>
-                <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="connection">
-                    <i class="fas fa-plug"></i><span>Bağlantı</span>
-                </button>
-                <button class="settings-tab" type="button" role="tab" aria-selected="false" data-settings-tab="tools">
-                    <i class="fas fa-screwdriver-wrench"></i><span>Güncelleme &amp; Araçlar</span>
-                </button>
-            </div>
-
-            <div class="settings-body">
-                <div class="settings-panel active" data-settings-panel="general" role="tabpanel">
-                    <section class="settings-section">
-                        <div class="section-head">
-                            <i class="fas fa-globe"></i>
-                            <div>
-                                <h3>Dil ve başlangıç</h3>
-                                <p>Uygulama dili ve açılış davranışı.</p>
-                            </div>
-                        </div>
-                        <div class="settings-two-col">
-                            <label class="field">
-                                <span>Dil</span>
-                                <select id="langSelect" aria-label="Language">
-                                    <option value="tr">Türkçe</option>
-                                    <option value="en">English</option>
-                                    <option value="de">Deutsch</option>
-                                    <option value="fr">Français</option>
-                                    <option value="es">Español</option>
-                                </select>
-                            </label>
-                        </div>
-                        <label class="switch-container setting-toggle">
-                            <input type="checkbox" id="autostartCheck" class="switch-input">
-                            <span class="switch-slider"></span>
-                            <span class="switch-copy">
-                                <strong data-i18n="autostart">Bilgisayar açılınca başlat</strong>
-                            </span>
-                        </label>
-                    </section>
-
-                    <section class="settings-section">
-                        <div class="section-head">
-                            <i class="fas fa-palette"></i>
-                            <div>
-                                <h3>Görünüm ve kısayol</h3>
-                                <p>Tema sol menüden, vurgu rengi ve kısayol buradan değiştirilir.</p>
-                            </div>
-                        </div>
-                        <div class="settings-two-col">
-                            <label class="field">
-                                <span>Vurgu Rengi</span>
-                                <input type="color" id="accentColorInput" value="#7057ee">
-                            </label>
-                            <label class="field">
-                                <span>Global Kısayol</span>
-                                <input type="text" id="globalHotkeyInput" placeholder="CommandOrControl+Shift+U">
-                            </label>
-                        </div>
-                    </section>
-
-                    <section class="settings-section">
-                        <div class="section-head">
-                            <i class="fas fa-bell"></i>
-                            <div>
-                                <h3>Bildirimler ve ses</h3>
-                                <p>Bildirim sıklığı, uyku ve arayüz sesleri.</p>
-                            </div>
-                        </div>
-                        <div class="toggle-stack">
-                            <label class="switch-container setting-toggle">
-                                <input type="checkbox" id="lowNoiseNotificationCheck" class="switch-input" checked>
-                                <span class="switch-slider"></span>
-                                <span class="switch-copy">
-                                    <strong>Low Noise Notifications</strong>
-                                    <small>Yalnızca önemli durumlarda bildirim gösterir.</small>
-                                </span>
-                            </label>
-                            <label class="switch-container setting-toggle">
-                                <input type="checkbox" id="sleepAfterDownloadCheck" class="switch-input">
-                                <span class="switch-slider"></span>
-                                <span class="switch-copy">
-                                    <strong>Uyku Modu</strong>
-                                    <small>Tüm indirmeler bitince bilgisayarı uyku moduna alır.</small>
-                                </span>
-                            </label>
-                            <label class="switch-container setting-toggle">
-                                <input type="checkbox" id="soundEffectsCheck" class="switch-input" checked>
-                                <span class="switch-slider"></span>
-                                <span class="switch-copy">
-                                    <strong>Sound Effects</strong>
-                                    <small>Kısa arayüz, başarı ve hata sesleri çalar.</small>
-                                </span>
-                            </label>
-                        </div>
-                    </section>
-                </div>
-
-                <div class="settings-panel" data-settings-panel="downloads" role="tabpanel" hidden>
-                    <section class="settings-section">
-                        <div class="section-head">
-                            <i class="fas fa-folder-open"></i>
-                            <div>
-                                <h3>Kayıt konumu</h3>
-                                <p>Dosyaların kaydedileceği klasör.</p>
-                            </div>
-                        </div>
-                        <label class="field">
-                            <span data-i18n="download_folder">Kayıt Türü &amp; Yolu</span>
-                            <input type="text" id="downloadDirInput" placeholder="/home/slawn/Videolar/IDM">
-                        </label>
-                        <div class="settings-actions">
-                            <button id="selectDirBtn" class="secondary-button" type="button">
-                                <i class="fas fa-folder-open"></i>
-                                Gözat
-                            </button>
-                            <button id="saveDirBtn" class="btn-primary compact" type="button">Kaydet</button>
-                        </div>
-                    </section>
-
-                    <section class="settings-section">
-                        <div class="section-head">
-                            <i class="fas fa-gauge-high"></i>
-                            <div>
-                                <h3>Performans</h3>
-                                <p>Güç kullanımı, bağlantı ve eşzamanlı indirme davranışı.</p>
-                            </div>
-                        </div>
-                        <div class="settings-two-col">
-                            <label class="field">
-                                <span>Power Mode</span>
-                                <select id="powerModeSelect">
-                                    <option value="auto">Auto</option>
-                                    <option value="eco">Eco</option>
-                                    <option value="normal">Normal</option>
-                                    <option value="performance">Performance</option>
-                                </select>
-                            </label>
-                            <label class="field">
-                                <span>Bandwidth Limit (KB/s)</span>
-                                <input type="number" id="rateLimitInput" min="0" step="128" placeholder="0 = sınırsız">
-                            </label>
-                            <label class="field">
-                                <span>Paralel İndirme Limiti</span>
-                                <input type="number" id="maxConcurrentInput" min="1" max="10" step="1" placeholder="5">
-                            </label>
-                            <label class="field">
-                                <span>Geçmiş Saklama (gün)</span>
-                                <input type="number" id="historyRetentionInput" min="0" max="365" step="1" placeholder="30">
-                            </label>
-                        </div>
-                        <label class="switch-container setting-toggle">
-                            <input type="checkbox" id="smartRetryCheck" class="switch-input">
-                            <span class="switch-slider"></span>
-                            <span class="switch-copy">
-                                <strong>Smart Retry</strong>
-                                <small>Geçici ağ hatalarında sessizce tekrar dener.</small>
-                            </span>
-                        </label>
-                    </section>
-
-                    <section class="settings-section">
-                        <div class="section-head">
-                            <i class="fas fa-file-signature"></i>
-                            <div>
-                                <h3>Dosya ve komut</h3>
-                                <p>Dosya adı şablonu ve indirme sonrası işlem.</p>
-                            </div>
-                        </div>
-                        <label class="field">
-                            <span>Dosya Adı Şablonu</span>
-                            <input type="text" id="outputTemplateInput" placeholder="%(title).180B [%(id)s].%(ext)s">
-                        </label>
-                        <label class="field">
-                            <span>Tamamlanınca Komut Çalıştır</span>
-                            <input type="text" id="postDownloadCommandInput" placeholder="örn. echo {file}">
-                            <small class="field-hint">Bu komut yerel kabukta çalıştırılır. Yalnızca güvendiğiniz komutları girin.</small>
-                        </label>
-                    </section>
-                </div>
-
-                <div class="settings-panel" data-settings-panel="connection" role="tabpanel" hidden>
-                    <section class="settings-section">
-                        <div class="section-head">
-                            <i class="fas fa-cookie-bite"></i>
-                            <div>
-                                <h3>Tarayıcı oturumu</h3>
-                                <p>Oturum veya yaş doğrulaması isteyen siteler için tarayıcı çerezlerini kullanır.</p>
-                            </div>
-                        </div>
-                        <label class="field">
-                            <span>Çerez tarayıcısı</span>
-                            <select id="cookiesBrowserSelect">
-                                <option value="chrome">Chrome</option>
-                                <option value="firefox">Firefox</option>
-                                <option value="edge">Edge</option>
-                                <option value="brave">Brave</option>
-                                <option value="vivaldi">Vivaldi</option>
-                                <option value="opera">Opera</option>
-                            </select>
-                        </label>
-                        <label class="switch-container setting-toggle">
-                            <input type="checkbox" id="useBrowserCookiesCheck" class="switch-input">
-                            <span class="switch-slider"></span>
-                            <span class="switch-copy">
-                                <strong>Tarayıcı çerezlerini kullan</strong>
-                                <small>Instagram, X veya yaş/oturum isteyen sayfalarda yt-dlp'ye tarayıcı oturumunu kullandırır.</small>
-                            </span>
-                        </label>
-                    </section>
-                </div>
-
-                <div class="settings-panel" data-settings-panel="tools" role="tabpanel" hidden>
-                    <section class="settings-section">
-                        <div class="section-head">
-                            <i class="fas fa-rotate"></i>
-                            <div>
-                                <h3>Uygulama güncellemesi</h3>
-                                <p>Yeni sürümleri kontrol et ve indir.</p>
-                            </div>
-                        </div>
-                        <button id="checkUpdatesBtn" class="secondary-button full" type="button">
-                            <i class="fas fa-sync-alt"></i>
-                            Güncelleme Kontrol Et
-                        </button>
-                        <div id="updateStatus" class="tool-status">Güncelleme durumu beklemede.</div>
-                        <button id="installUpdateBtn" class="secondary-button full" type="button" hidden>
-                            <i class="fas fa-rotate-right"></i>
-                            Yeniden Başlat ve Kur
-                        </button>
-                    </section>
-
-                    <section class="settings-section">
-                        <div class="section-head">
-                            <i class="fas fa-toolbox"></i>
-                            <div>
-                                <h3>İndirme araçları</h3>
-                                <p>yt-dlp ve FFmpeg sürüm durumu.</p>
-                            </div>
-                        </div>
-                        <div class="tool-row">
-                            <div id="toolStatus" class="tool-status">Checking tools...</div>
-                            <button id="updateYtDlpBtn" class="secondary-button compact" type="button" hidden>
-                                <i class="fas fa-arrow-up"></i>
-                                yt-dlp Güncelle
-                            </button>
-                            <button id="installFfmpegBtn" class="secondary-button compact" type="button" hidden>
-                                <i class="fas fa-wrench"></i>
-                                FFmpeg Kur
-                            </button>
-                        </div>
-                        <button id="repairToolsSettingsBtn" class="secondary-button full tool-repair-button" type="button">
-                            <i class="fas fa-wrench"></i>
-                            Araçları Onar
-                        </button>
-                        <div class="tool-help-box">
-                            <i class="fas fa-shield-halved"></i>
-                            <p>
-                                <strong>İndirme çalışmıyorsa (Defender/antivirüs):</strong>
-                                yt-dlp.exe bazen yanlış pozitif virüs sanılır. Adımlar:
-                                Windows Güvenliği → <em>Virüs ve tehdit koruması → Koruma geçmişi</em> → yt-dlp.exe için "İzin ver".
-                                Ardından <em>Ayarları yönet → Dışlamalar → Klasör ekle</em> ile şunu ekleyin:
-                                <code>%APPDATA%\uniget</code>. Sonra yukarıdaki <b>Araçları Onar</b> düğmesine basın; yt-dlp'yi günceller ve FFmpeg eksikse kurar.
-                            </p>
-                        </div>
-                    </section>
-                </div>
+                <label class="switch" id="autostartRow">
+                    <span><b>Bilgisayar açılınca başlat</b><small>Pencere açılmaz, UniGet saatin yanında bekler.</small></span>
+                    <input type="checkbox" role="switch" id="autostartCheck">
+                </label>
+                <label class="switch">
+                    <span><b>Pencereyi üstte tut</b><small>UniGet kapanana kadar öteki pencerelerin önünde durur.</small></span>
+                    <input type="checkbox" role="switch" id="alwaysOnTopCheck">
+                </label>
+                <label class="switch">
+                    <span><b>Bildirim göster</b><small>İndirme bittiğinde veya hata verdiğinde.</small></span>
+                    <input type="checkbox" role="switch" data-setting="lowNoiseNotifications">
+                </label>
+                <label class="switch">
+                    <span><b>İndirmeler bitince uyut</b><small>Son indirme tamamlanınca bilgisayar uyku moduna geçer.</small></span>
+                    <input type="checkbox" role="switch" data-setting="sleepAfterDownload">
+                </label>
+                <label class="field"><span>Pencereyi açan kısayol</span>
+                    <input type="text" data-setting="globalHotkey" id="hotkeyInput" spellcheck="false">
+                </label>
+                <button type="button" class="link" id="donateBtn">Geliştiriciye destek ol</button>
             </div>
 
-            <div class="settings-footer">
-                <span id="appVersion" class="version">v1.9.3</span>
-            </div>
-        </div>
-    </div>
-
-    <div id="setupModal" class="modal">
-        <div class="modal-content setup-modal">
-            <button class="close-setup modal-close" type="button">&times;</button>
-            <div class="modal-heading">
-                <span class="heading-icon"><i class="fas fa-puzzle-piece"></i></span>
-                <div>
-                    <p class="section-label">Extension</p>
-                    <h2>Tarayıcı eklentisi kurulumu</h2>
+            <div class="panel" role="tabpanel" data-panel="downloads" hidden>
+                <label class="field"><span>Kayıt klasörü</span>
+                    <span class="joined">
+                        <input type="text" data-setting="downloadDir" id="downloadDirInput" spellcheck="false">
+                        <button type="button" class="quiet" id="selectDirBtn">Gözat</button>
+                    </span>
+                </label>
+                <div class="pair">
+                    <label class="field"><span>Aynı anda indirme</span><input type="number" data-setting="maxConcurrent" min="1" max="10"></label>
+                    <label class="field"><span>Hız sınırı, KB/sn (0: sınırsız)</span><input type="number" data-setting="rateLimitKbps" min="0" step="128"></label>
+                    <label class="field"><span>Güç kullanımı</span>
+                        <select data-setting="powerMode">
+                            <option value="auto">Pile göre</option>
+                            <option value="eco">Tasarruf</option>
+                            <option value="normal">Normal</option>
+                            <option value="performance">Yüksek hız</option>
+                        </select>
+                    </label>
+                    <label class="field"><span>Hatalı kayıtları sakla (gün)</span><input type="number" data-setting="historyRetentionDays" min="0" max="365"></label>
                 </div>
-            </div>
-            <div class="setup-panel">
-                <p>Web sayfalarındaki video bağlantılarını UniGet'e göndermek için eklenti kurulumu gerekir.</p>
-                <div class="extension-links">
-                    <button id="firefoxAddonBtn" class="store-button" type="button">
-                        <i class="fab fa-firefox-browser"></i>
-                        <span>
-                            <strong>Firefox Add-ons</strong>
-                            <small>Mağazadan yükle</small>
-                        </span>
-                    </button>
-                    <button id="chromePackageBtn" class="store-button" type="button">
-                        <i class="fab fa-chrome"></i>
-                        <span>
-                            <strong>Chrome Paketi</strong>
-                            <small>ZIP dosyasını indir</small>
-                        </span>
-                    </button>
-                </div>
-                <div id="extensionStatusBox" class="extension-status">
-                    <div class="extension-status-row">
-                        <span class="extension-status-label" data-i18n="extension_folder">Eklenti klasörü</span>
-                        <span id="extensionVersionBadge" class="extension-version">v—</span>
+                <label class="switch">
+                    <span><b>Ağ hatasında yeniden dene</b><small>Geçici kopmalarda birkaç kez daha dener.</small></span>
+                    <input type="checkbox" role="switch" data-setting="smartRetry">
+                </label>
+                <label class="field"><span>Dosya adı kalıbı</span><input type="text" data-setting="outputTemplate" spellcheck="false"></label>
+                <label class="field"><span>Bitince çalıştırılacak komut</span>
+                    <input type="text" data-setting="postDownloadCommand" placeholder="echo {file}" spellcheck="false">
+                    <small>Komut bilgisayarında çalışır. Yalnızca güvendiğin bir komutu yaz.</small>
+                </label>
+                <div class="block">
+                    <b>Liste</b>
+                    <p>Temizlemek yalnızca kayıtları kaldırır, dosyalar klasörde kalır.</p>
+                    <div class="actions">
+                        <button type="button" class="quiet" id="clearListBtn">Bitenleri listeden temizle</button>
+                        <button type="button" class="quiet" id="exportListBtn">Listeyi dışa aktar</button>
                     </div>
-                    <p id="extensionStatusText" class="extension-status-text">Eklenti henüz yüklenmemiş.</p>
-                    <button id="openExtensionFolderBtn" class="secondary-button" type="button">
-                        <i class="fas fa-folder-open"></i>
-                        <span data-i18n="extension_open_folder">Klasörü Aç</span>
-                    </button>
                 </div>
-                <ol class="setup-list">
-                    <li>
-                        <span>1</span>
-                        <div>
-                            <strong>Mağaza veya paket seç</strong>
-                            <small>Firefox için mağaza bağlantısını, Chrome için ZIP paketini kullan.</small>
-                        </div>
-                    </li>
-                    <li>
-                        <span>2</span>
-                        <div>
-                            <strong>Yönetilen klasörü yükle</strong>
-                            <small>"Klasörü Aç" ile açılan dizini chrome://extensions → Geliştirici modu → "Paketlenmemiş öğe yükle" ile seç. UniGet güncellenince dosyalar burada otomatik tazelenir; tarayıcıyı yeniden başlatman (veya Yenile'ye basman) yeterlidir.</small>
-                        </div>
-                    </li>
-                    <li>
-                        <span>3</span>
-                        <div>
-                            <strong>Alternatif userscript</strong>
-                            <small>Tampermonkey kullanıyorsan aşağıdaki userscript butonu da aynı işi görür.</small>
-                        </div>
-                    </li>
-                </ol>
             </div>
-            <div class="setup-actions">
-                <button id="installUserScriptBtn" class="btn-primary" type="button">
-                    <i class="fas fa-bolt"></i>
-                    Userscript'i Yükle
-                </button>
-                <button id="closeSetupBtn" class="secondary-button" type="button">Daha Sonra</button>
+
+            <div class="panel" role="tabpanel" data-panel="browser" hidden>
+                <div class="block">
+                    <b>Tarayıcı eklentisi</b>
+                    <p>Sayfadaki videoyu tek tıkla UniGet'e gönderir.</p>
+                    <p><span id="extensionStatusText"></span> <span class="num" id="extensionVersion"></span></p>
+                    <div class="actions">
+                        <button type="button" class="quiet" id="firefoxAddonBtn">Firefox'a ekle</button>
+                        <button type="button" class="quiet" id="openExtensionFolderBtn">Chrome için klasörü aç</button>
+                        <button type="button" class="quiet" id="chromePackageBtn">Chrome ZIP paketi</button>
+                        <button type="button" class="quiet" id="userscriptBtn">Userscript</button>
+                    </div>
+                    <p>Chrome'da: chrome://extensions sayfasında Geliştirici modunu aç, "Paketlenmemiş öğe yükle" ile açılan klasörü seç. UniGet güncellenince klasör de yenilenir; tarayıcıyı yeniden başlatman yeterli.</p>
+                </div>
+                <label class="switch">
+                    <span><b>Tarayıcı oturumunu kullan</b><small>Giriş veya yaş onayı isteyen videolar için tarayıcının çerezlerini okur.</small></span>
+                    <input type="checkbox" role="switch" data-setting="useBrowserCookies">
+                </label>
+                <label class="field"><span>Oturumun açık olduğu tarayıcı</span>
+                    <select data-setting="cookiesBrowser">
+                        <option value="chrome">Chrome</option>
+                        <option value="firefox">Firefox</option>
+                        <option value="edge">Edge</option>
+                        <option value="brave">Brave</option>
+                        <option value="vivaldi">Vivaldi</option>
+                        <option value="opera">Opera</option>
+                    </select>
+                </label>
+            </div>
+
+            <div class="panel" role="tabpanel" data-panel="tools" hidden>
+                <div class="block">
+                    <b>UniGet</b>
+                    <p id="updateStatus" role="status">Güncellemeler kendiliğinden kontrol edilir.</p>
+                    <div class="actions">
+                        <button type="button" class="quiet" id="checkUpdatesBtn">Şimdi kontrol et</button>
+                        <button type="button" class="solid" id="installUpdateBtn" hidden>Yeniden başlat ve kur</button>
+                    </div>
+                </div>
+                <div class="block">
+                    <b>İndirme araçları</b>
+                    <p id="toolStatus" role="status">Kontrol ediliyor</p>
+                    <div class="actions">
+                        <button type="button" class="quiet" id="updateYtDlpBtn">yt-dlp'yi güncelle</button>
+                        <button type="button" class="quiet" id="installFfmpegBtn" hidden>FFmpeg kur</button>
+                        <button type="button" class="quiet" id="repairToolsSettingsBtn">Araçları onar</button>
+                    </div>
+                </div>
+                <div class="block">
+                    <b>İndirme hiç çalışmıyorsa</b>
+                    <p>Antivirüs yt-dlp.exe dosyasını yanlışlıkla silmiş olabilir. Windows Güvenliği'nde Koruma geçmişi'ni aç, dosyaya izin ver ve <code>%APPDATA%\uniget</code> klasörünü dışlamalara ekle. Ardından "Araçları onar"a bas.</p>
+                </div>
             </div>
         </div>
-    </div>
+    </dialog>
 
-    <div id="onboardingModal" class="modal">
-        <div class="modal-content onboarding-modal">
-            <h2>UniGet'e Hoş Geldin</h2>
-            <div class="onboarding-grid">
-                <div>
-                    <strong>Sürükle & Bırak</strong>
-                    <p>Linkleri pencereye bırakarak hızlıca sıraya ekleyebilirsin.</p>
-                </div>
-                <div>
-                    <strong>Hızlı İndir</strong>
-                    <p>Varsayılan ayarlarla sormadan başlatır.</p>
-                </div>
-                <div>
-                    <strong>Üstte Kal</strong>
-                    <p>Pencereyi iş akışının üstünde tutar.</p>
-                </div>
-            </div>
-            <button id="finishOnboardingBtn" class="btn-primary" type="button">Başla</button>
-        </div>
-    </div>
-
-    <div id="dragOverlay" class="drag-overlay">
-        <i class="fas fa-download"></i>
-        <h2>Linki Buraya Bırak</h2>
-    </div>
+    <div class="toast" id="toast" role="status" hidden></div>
+    <div class="drop" id="dropOverlay" data-i18n="drop_link" hidden>Bağlantıyı bırak, insin</div>
 
     <script src="/socket.io/socket.io.js"></script>
-    <script src="app.js?v=1.9.3"></script>
+    <script src="app.js?v=1.9.5"></script>
 </body>
 </html>

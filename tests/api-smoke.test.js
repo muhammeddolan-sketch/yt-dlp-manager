@@ -174,45 +174,23 @@ async function statusFor(url, options) {
         const mainSrcForCache = fs.readFileSync(path.join(rootDir, 'main.js'), 'utf8');
         assert.ok(mainSrcForCache.includes('?v=${encodeURIComponent(app.getVersion())}'), 'main.js sürüm etiketli URL yüklemiyor');
 
-        // Settings dialog structure: categorized tabs, scrollable body, scroll lock.
+        // Arayüz sözleşmesi: betiğin aradığı her öğe sayfada, her metin beş dilde olmalı.
         const appSrc = fs.readFileSync(path.join(rootDir, 'public', 'app.js'), 'utf8');
-        for (const panel of ['general', 'downloads', 'connection', 'tools']) {
-            assert.ok(indexHtml.includes(`data-settings-panel="${panel}"`), `ayarlar "${panel}" paneli eksik`);
+        for (const [, id] of appSrc.matchAll(/\$\('([\w-]+)'\)/g)) {
+            assert.ok(indexHtml.includes(`id="${id}"`), `index.html #${id} eksik`);
         }
-        for (const id of [
-            'langSelect', 'autostartCheck', 'accentColorInput', 'globalHotkeyInput',
-            'downloadDirInput', 'selectDirBtn', 'saveDirBtn', 'powerModeSelect',
-            'rateLimitInput', 'maxConcurrentInput', 'historyRetentionInput', 'smartRetryCheck',
-            'outputTemplateInput', 'postDownloadCommandInput', 'cookiesBrowserSelect',
-            'useBrowserCookiesCheck', 'checkUpdatesBtn', 'updateStatus', 'installUpdateBtn',
-            'toolStatus', 'updateYtDlpBtn', 'installFfmpegBtn', 'repairToolsSettingsBtn'
-        ]) {
-            assert.ok(indexHtml.includes(`id="${id}"`), `ayarlar kontrolü #${id} eksik`);
+        const settingsRes = await fetch(`${baseUrl}/api/settings`);
+        const settings = await settingsRes.json();
+        for (const [, name] of indexHtml.matchAll(/data-setting="(\w+)"/g)) {
+            assert.ok(name in settings, `sunucu "${name}" ayarını tanımıyor`);
         }
-        assert.ok(appSrc.includes('repairToolsSettingsBtn'), 'app.js kalıcı Araçları Onar düğmesini bağlamıyor');
-        assert.ok(appSrc.includes('activateSettingsTab'), 'app.js ayar sekmelerini yönetmiyor');
-        assert.ok(appSrc.includes('syncModalScrollLock'), 'app.js modal açıkken arka plan kaydırmasını kilitlemiyor');
-        const styleSrc = fs.readFileSync(path.join(rootDir, 'public', 'style.css'), 'utf8');
-        assert.ok(styleSrc.includes('body.modal-open'), 'style.css modal açıkken sayfa kaydırmasını kilitlemiyor');
-        assert.ok(styleSrc.includes('overscroll-behavior: contain'), 'style.css kaydırma zincirlemesini engellemiyor');
-
-        // Horizontal layout: labeled left sidebar + two-column video library.
-        assert.ok(indexHtml.includes('class="sidebar"'), 'sol sütun (sidebar) eksik');
-        for (const id of ['newDownloadBtn', 'countAll', 'countDownloading', 'countCompleted', 'librarySummary', 'filterInput']) {
-            assert.ok(indexHtml.includes(`id="${id}"`), `yeni yerleşim kontrolü #${id} eksik`);
-        }
-        assert.ok(appSrc.includes('refreshLibraryMeta'), 'app.js kitaplık sayaçlarını güncellemiyor');
-        assert.ok(appSrc.includes('emptyStateKey'), 'app.js filtreye özel boş durum mesajı üretmiyor');
-        assert.ok(styleSrc.includes('grid-template-columns: 252px minmax(0, 1fr)'), 'style.css sol sütun genişliğini tanımlamıyor');
-        assert.ok(styleSrc.includes('grid-template-areas: "thumb details actions"'), 'style.css tam genişlik video satırını tanımlamıyor');
-        assert.ok(styleSrc.includes('app-container[data-sidebar="collapsed"]'), 'style.css katlı sol sütun durumunu tanımlamıyor');
-        assert.ok(styleSrc.includes('--scrollbar-thumb'), 'style.css kaydırma çubuğu temasını tanımlamıyor');
-        assert.ok(styleSrc.includes('scrollbar-gutter: stable'), 'style.css liste kaydırmasında yer tutucu tanımlamıyor');
         const serverSrc = fs.readFileSync(path.join(rootDir, 'server.js'), 'utf8');
         assert.ok(serverSrc.includes('youtube:player_client=android,mweb'), 'FFmpeg yokken YouTube birleşik format istemcisi kullanılmıyor');
         const i18nSrc = fs.readFileSync(path.join(rootDir, 'public', 'i18n.js'), 'utf8');
-        for (const key of ['new_download', 'library', 'tools', 'export_list', 'videos', 'no_completed', 'no_active', 'no_results', 'sidebar_collapse', 'sidebar_expand']) {
-            assert.ok(i18nSrc.includes(`${key}:`), `i18n "${key}" anahtarı eksik`);
+        const texts = new Function(`${i18nSrc.slice(0, i18nSrc.indexOf('let defaultLang'))}; return translations;`)();
+        const keys = [...indexHtml.matchAll(/data-i18n(?:-label)?="(\w+)"/g), ...appSrc.matchAll(/\b(?:t|fill)\('(\w+)'/g), ...appSrc.matchAll(/button\('[\w-]+', '(\w+)'/g)];
+        for (const [, key] of keys) {
+            for (const lang of Object.keys(texts)) assert.ok(texts[lang][key], `${lang} dilinde "${key}" eksik`);
         }
 
         const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'web-extension', 'manifest.json'), 'utf8'));
